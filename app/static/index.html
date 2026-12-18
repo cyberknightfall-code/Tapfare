@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v=8">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
@@ -20,42 +20,64 @@
   </header>
 
   <main>
-    <section class="hero">
-      <div><p class="eyebrow">LOCAL TRANSIT · SIMPLE FARES</p><h1>Your card. Your balance.</h1><p>Create a rider account to claim, manage, and protect your fare card.</p></div>
-      <a class="button light" href="#rider-portal">Open rider account</a>
+    <section id="public-hero" class="hero wallet-hero" hidden>
+      <div class="wallet-hero-copy">
+        <p class="eyebrow">TAP FARE · YOUR RIDES, ORGANIZED</p>
+        <h1>Your everyday<br>transit wallet.</h1>
+        <p>Keep your fare cards, balances, and ride activity together in one secure place.</p>
+        <a class="button light" href="#rider-auth">Open your wallet</a>
+      </div>
+      <div class="hero-wallet-art" aria-hidden="true">
+        <span class="hero-orbit orbit-one"></span><span class="hero-orbit orbit-two"></span>
+        <span class="hero-card-shape"><span>TAP<span>FARE</span></span><i></i><b>•••• 2048</b></span>
+      </div>
     </section>
 
-    <section id="rider-portal" class="panel">
-      <div class="section-title"><div><p class="eyebrow">PASSENGER / RIDER</p><h2>Rider account</h2></div></div>
-      <p class="muted">Your account shows cards linked to you, their balances, and card activity. To add a card, scan or enter its QR token and the claim code supplied separately with the card.</p>
+    <section id="rider-portal" class="panel wallet-shell">
+      <div class="section-title wallet-page-heading"><div><p class="eyebrow">PASSENGER WALLET</p><h2>Your TAP Fare wallet</h2></div><span class="secure-badge"><span></span> Secure account</span></div>
+      <p class="muted wallet-description">Manage linked fare cards, check balances, and keep track of recent activity.</p>
       <div id="rider-auth" hidden>
-        <div class="split">
+        <div class="auth-intro"><h3>Welcome to TAP Fare</h3><p>Sign in to your wallet or create an account to get started.</p></div>
+        <div class="split auth-panels">
           <form id="rider-register-form" class="form-card">
-            <h3>Create your account</h3>
+            <span class="form-kicker">NEW TO TAP FARE</span><h3>Create your wallet</h3>
+            <p class="muted">Set up an account, then link your fare card with its QR and separate claim code.</p>
             <label>Full name<input name="full_name" required maxlength="120" autocomplete="name" placeholder="e.g. Juan Dela Cruz"></label>
             <label>Email<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label>
             <label>Password<input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
-            <button class="button" type="submit">Create account</button>
+            <button class="button" type="submit">Create account <span aria-hidden="true">→</span></button>
           </form>
-          <form id="rider-login-form" class="form-card">
-            <h3>Sign in</h3>
-            <label>Email<input name="email" type="email" required maxlength="254" autocomplete="username"></label>
-            <label>Password<input name="password" type="password" required minlength="8" maxlength="128" autocomplete="current-password"></label>
-            <button class="button secondary" type="submit">Sign in</button>
+          <form id="rider-login-form" class="form-card login-card">
+            <span class="form-kicker">ALREADY A MEMBER</span><h3>Sign in to your wallet</h3>
+            <p class="muted">Your cards and balances will be waiting for you.</p>
+            <label>Email<input name="email" type="email" required maxlength="254" autocomplete="username" placeholder="you@example.com"></label>
+            <label>Password<input name="password" type="password" required minlength="8" maxlength="128" autocomplete="current-password" placeholder="Your password"></label>
+            <button class="button secondary" type="submit">Sign in <span aria-hidden="true">→</span></button>
           </form>
         </div>
       </div>
       <div id="rider-auth-status" class="result" role="status" aria-live="polite"></div>
       <section id="rider-account" hidden>
-        <div class="section-title"><div><p class="eyebrow">SIGNED IN</p><h3 id="rider-account-name"></h3></div><button id="rider-sign-out" class="button secondary" type="button">Sign out</button></div>
-        <form id="claim-card-form" class="form-card claim-form">
-          <h3>Claim a card</h3>
-          <label>QR token<input name="qr_token" required maxlength="256" placeholder="Scan the card QR or enter its token"></label>
-          <div class="claim-scan-controls"><button id="start-claim-camera" class="button secondary" type="button">Scan card QR</button><button id="stop-claim-camera" class="button secondary" type="button" hidden>Stop camera</button></div>
-          <div id="claim-reader" class="claim-reader" hidden></div>
-          <label>Separate 6-digit claim code<input name="claim_code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000"></label>
-          <button class="button" type="submit">Link card to my account</button>
-        </form>
+        <div class="section-title account-heading"><div><p class="eyebrow">WELCOME BACK</p><h3 id="rider-account-name"></h3></div><button id="rider-sign-out" class="button secondary" type="button">Sign out</button></div>
+        <section class="wallet-overview" aria-label="Wallet overview">
+          <div class="wallet-balance-copy"><span>Total active card balance</span><strong id="rider-total-balance">₱0.00</strong><small id="rider-card-count">Across 0 active cards</small></div>
+          <div class="wallet-shortcuts" aria-label="Wallet shortcuts">
+            <a href="#claim-card-disclosure"><span class="shortcut-icon">＋</span><b>Link a card</b><small>Scan QR and enter code</small></a>
+            <a href="#rider-cards"><span class="shortcut-icon">▣</span><b>My cards</b><small>View card balances</small></a>
+            <a href="#recent-activity"><span class="shortcut-icon">↗</span><b>Activity</b><small>See recent changes</small></a>
+          </div>
+        </section>
+        <details id="claim-card-disclosure" class="claim-card-disclosure" open>
+          <summary><span><b>Link a fare card</b><small>Scan its QR code and enter the separate six-digit claim code.</small></span><span class="summary-plus" aria-hidden="true">+</span></summary>
+          <form id="claim-card-form" class="form-card claim-form">
+            <label>QR token<input name="qr_token" required maxlength="256" placeholder="Scan the card QR or enter its token"></label>
+            <div class="claim-scan-controls"><button id="start-claim-camera" class="button secondary" type="button">Scan card QR</button><button id="stop-claim-camera" class="button secondary" type="button" hidden>Stop camera</button></div>
+            <div id="claim-reader" class="claim-reader" hidden></div>
+            <label>Separate 6-digit claim code<input name="claim_code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000"></label>
+            <button class="button" type="submit">Link card to my account</button>
+          </form>
+        </details>
+        <div id="recent-activity" class="rider-cards-heading"><div><p class="eyebrow">YOUR FARE CARDS</p><h3>My cards</h3></div></div>
         <div id="rider-cards" class="rider-cards"></div>
       </section>
     </section>
@@ -140,6 +162,6 @@
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. Secure camera access requires HTTPS or localhost.</footer>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>

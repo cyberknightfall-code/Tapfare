@@ -222,15 +222,21 @@ function renderRiderCards(cards) {
     const cardActions = card.status === "replaced"
       ? ""
       : `${printAction}<button class="button secondary" type="button" data-card-action="freeze" data-card-id="${escapeHtml(card.card_id)}">${card.status === "frozen" ? "Unfreeze" : "Freeze"} card</button><button class="button secondary" type="button" data-card-action="reissue" data-card-id="${escapeHtml(card.card_id)}">Reissue card</button>`;
-    return `<article class="rider-card">${qr}<div class="rider-card-info"><h3>${escapeHtml(card.card_id)}</h3><span class="pill">${escapeHtml(card.status)}</span><p>Balance: <strong>${money(card.balance)}</strong></p><div class="card-actions">${cardActions}</div><h4>Recent activity</h4>${activity}</div></article>`;
+    return `<article class="rider-card">${qr}<div class="rider-card-info"><div class="rider-card-title"><div><span class="card-label">TAP FARE CARD</span><h3>${escapeHtml(card.card_id)}</h3></div><span class="pill">${escapeHtml(card.status)}</span></div><div class="card-balance"><span>Available balance</span><strong>${money(card.balance)}</strong></div><div class="card-actions">${cardActions}</div><h4>Recent activity</h4>${activity}</div></article>`;
   }).join("");
 }
 
 async function refreshRiderAccount() {
   const data = await request("/api/cards/mine");
+  const activeCards = data.cards.filter((card) => card.status === "active");
+  const totalBalance = activeCards.reduce((total, card) => total + Math.round(Number(card.balance) * 100), 0) / 100;
+  $("#public-hero").hidden = true;
   $("#rider-auth").hidden = true;
   $("#rider-account").hidden = false;
   $("#rider-account-name").textContent = `${data.user.full_name} · ${data.user.email}`;
+  $("#rider-total-balance").textContent = money(totalBalance);
+  $("#rider-card-count").textContent = `Across ${activeCards.length} active card${activeCards.length === 1 ? "" : "s"}`;
+  $("#claim-card-disclosure").open = data.cards.length === 0;
   renderRiderCards(data.cards);
   return data;
 }
@@ -239,11 +245,13 @@ async function restoreRiderAccount() {
   try {
     const session = await request("/api/auth/session");
     if (!session.authenticated) {
+      $("#public-hero").hidden = false;
       $("#rider-auth").hidden = false;
       return;
     }
     await refreshRiderAccount();
   } catch (error) {
+    $("#public-hero").hidden = false;
     $("#rider-auth").hidden = false;
     showNotice($("#rider-auth-status"), error.message, "error");
   }
@@ -339,6 +347,7 @@ $("#rider-sign-out").addEventListener("click", async () => {
     $("#stop-claim-camera").hidden = true;
     await request("/api/auth/logout", { method: "POST" });
     $("#rider-account").hidden = true;
+    $("#public-hero").hidden = false;
     $("#rider-auth").hidden = false;
     $("#rider-cards").innerHTML = "";
     showNotice($("#rider-auth-status"), "Signed out.");
