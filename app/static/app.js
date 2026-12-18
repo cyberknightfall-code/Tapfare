@@ -17,6 +17,8 @@ let vehicles = storage.get("tap-vehicles", []);
 let lastScans = storage.get("tap-last-scans", {});
 let topupFingerprint = "";
 let topupIdempotencyKey = "";
+let inventoryOffset = 0;
+const INVENTORY_PAGE_SIZE = 20;
 
 function showNotice(target, message, type = "") {
   target.innerHTML = "";
@@ -206,6 +208,44 @@ function table(headers, rows) {
   return `<table><thead><tr>${headers.map((value) => `<th>${escapeHtml(value)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(value)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }
 
+function renderCardInventory(data) {
+  const target = $("#inventory-results");
+  if (!data.cards.length) {
+    target.innerHTML = '<p class="muted">No cards match this inventory filter.</p>';
+  } else {
+    const rows = data.cards.map((card) => {
+      const inStock = card.status === "active" && !card.owner_name;
+      const status = inStock ? "In stock" : card.status;
+      const codeAction = inStock
+        ? `<button class="button secondary" type="button" data-inventory-reset="${escapeHtml(card.card_id)}" data-code-ready="${card.claim_code_ready}">${card.claim_code_ready ? "Reset code" : "Issue code"}</button>`
+        : "";
+      const printAction = card.status === "active"
+        ? `<button class="button secondary" type="button" data-inventory-print="${escapeHtml(card.card_id)}" data-balance="${escapeHtml(card.balance)}">Print QR</button>`
+        : "";
+      return `<tr><td><strong>${escapeHtml(card.card_id)}</strong></td><td><span class="pill inventory-state">${escapeHtml(status)}</span></td><td>${escapeHtml(card.owner_name || "—")}</td><td>${money(card.balance)}</td><td>${escapeHtml(new Date(card.created_at).toLocaleDateString())}</td><td><div class="inventory-row-actions">${printAction}${codeAction}</div></td></tr>`;
+    });
+    target.innerHTML = `<table><thead><tr><th>Card ID</th><th>Status</th><th>Rider</th><th>Balance</th><th>Created</th><th>Actions</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+  }
+  const first = data.total === 0 ? 0 : data.offset + 1;
+  const last = Math.min(data.offset + data.cards.length, data.total);
+  $("#inventory-page").textContent = `Showing ${first}–${last} of ${data.total} cards`;
+  $("#inventory-previous").disabled = data.offset === 0;
+  $("#inventory-next").disabled = data.offset + data.cards.length >= data.total;
+}
+
+async function loadCardInventory(offset = inventoryOffset) {
+  const params = new URLSearchParams({
+    status: $("#inventory-filter-form [name=status]").value,
+    search: $("#inventory-filter-form [name=search]").value.trim(),
+    limit: String(INVENTORY_PAGE_SIZE),
+    offset: String(offset),
+  });
+  const data = await request(`/api/operator/cards?${params}`, {}, true);
+  inventoryOffset = data.offset;
+  renderCardInventory(data);
+  $("#inventory-status").innerHTML = "";
+}
+
 async function restoreStaffAccess() {
   const key = sessionStorage.getItem("operatorKey");
   if (!key) return;
@@ -214,6 +254,11 @@ async function restoreStaffAccess() {
     await loadVehicles();
     await loadAdmin();
     setStaffAccess(true);
+    try {
+      await loadCardInventory(0);
+    } catch (error) {
+      showNotice($("#inventory-status"), `Could not load card inventory: ${error.message}`, "error");
+    }
   } catch (error) {
     sessionStorage.removeItem("operatorKey");
     const status = $("#operator-status");
@@ -290,6 +335,11 @@ async function restoreStaffOnLogin(key, status, button) {
     status.className = "notice success";
     status.textContent = "Staff access verified.";
     $("#offline-info").textContent = "Operator access ready.";
+    try {
+      await loadCardInventory(0);
+    } catch (error) {
+      showNotice($("#inventory-status"), `Could not load card inventory: ${error.message}`, "error");
+    }
   } catch (error) {
     sessionStorage.removeItem("operatorKey");
     status.className = "notice error";
@@ -330,6 +380,12 @@ $("#staff-sign-out").addEventListener("click", async () => {
   sessionStorage.removeItem("operatorKey");
   $("#staff-key").value = "";
   $("#operator-status").hidden = true;
+  $("#batch-result").innerHTML = "";
+  $("#cashier-result").innerHTML = "";
+  $("#inventory-results").innerHTML = "";
+  $("#inventory-status").innerHTML = "";
+  $("#inventory-page").textContent = "No cards loaded";
+  inventoryOffset = 0;
   setStaffAccess(false);
   window.location.hash = "rider-portal";
 });
@@ -478,6 +534,83 @@ $("#cashier").addEventListener("click", async (event) => {
   if (button) printCard(button.closest(".pass-card"));
 });
 
+$("#inventory-filter-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = event.currentTarget.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    await loadCardInventory(0);
+  } catch (error) {
+    showNotice($("#inventory-status"), error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#refresh-inventory").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await loadCardInventory(inventoryOffset);
+  } catch (error) {
+    showNotice($("#inventory-status"), error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#inventory-previous").addEventListener("click", async () => {
+  try {
+    await loadCardInventory(Math.max(0, inventoryOffset - INVENTORY_PAGE_SIZE));
+  } catch (error) {
+    showNotice($("#inventory-status"), error.message, "error");
+  }
+});
+
+$("#inventory-next").addEventListener("click", async () => {
+  try {
+    await loadCardInventory(inventoryOffset + INVENTORY_PAGE_SIZE);
+  } catch (error) {
+    showNotice($("#inventory-status"), error.message, "error");
+  }
+});
+
+$("#inventory-results").addEventListener("click", async (event) => {
+  const resetButton = event.target.closest("button[data-inventory-reset]");
+  if (resetButton) {
+    if (
+      resetButton.dataset.codeReady === "true"
+      && !window.confirm("This invalidates the previously issued code. Generate a replacement code?")
+    ) return;
+    resetButton.disabled = true;
+    try {
+      const card = await request(
+        `/api/operator/cards/${encodeURIComponent(resetButton.dataset.inventoryReset)}/claim-code`,
+        { method: "POST" },
+        true
+      );
+      renderIssuedCard(card, $("#cashier-result"), true);
+      try {
+        await loadCardInventory(inventoryOffset);
+      } catch (error) {
+        showNotice($("#inventory-status"), `Claim code created, but inventory refresh failed: ${error.message}`, "error");
+      }
+    } catch (error) {
+      showNotice($("#inventory-status"), error.message, "error");
+    } finally {
+      resetButton.disabled = false;
+    }
+    return;
+  }
+  const printButton = event.target.closest("button[data-inventory-print]");
+  if (printButton) {
+    renderIssuedCard(
+      { card_id: printButton.dataset.inventoryPrint, balance: printButton.dataset.balance },
+      $("#cashier-result")
+    );
+  }
+});
+
 $("#issue-card-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = event.currentTarget.querySelector("button[type=submit]");
@@ -485,7 +618,16 @@ $("#issue-card-form").addEventListener("submit", async (event) => {
   try {
     const card = await request("/api/operator/cards", { method: "POST" }, true);
     renderIssuedCard(card, $("#cashier-result"), true);
-    await loadAdmin();
+    try {
+      await loadAdmin();
+    } catch (error) {
+      showNotice($("#vehicle-earnings"), `Card created, but dashboard refresh failed: ${error.message}`, "error");
+    }
+    try {
+      await loadCardInventory(0);
+    } catch (error) {
+      showNotice($("#inventory-status"), `Card created, but inventory refresh failed: ${error.message}`, "error");
+    }
   } catch (error) {
     showNotice($("#cashier-result"), error.message, "error");
   } finally {
@@ -511,6 +653,11 @@ $("#issue-card-batch-form").addEventListener("submit", async (event) => {
     } catch (error) {
       showNotice($("#vehicle-earnings"), `Batch created, but dashboard refresh failed: ${error.message}`, "error");
     }
+    try {
+      await loadCardInventory(0);
+    } catch (error) {
+      showNotice($("#inventory-status"), `Batch created, but inventory refresh failed: ${error.message}`, "error");
+    }
   } catch (error) {
     showNotice($("#cashier-result"), error.message, "error");
   } finally {
@@ -525,6 +672,11 @@ $("#reset-claim-form").addEventListener("submit", async (event) => {
     const result = await request(`/api/operator/cards/${encodeURIComponent(cardId)}/claim-code`, { method: "POST" }, true);
     renderIssuedCard(result, $("#cashier-result"), true);
     event.currentTarget.reset();
+    try {
+      await loadCardInventory(inventoryOffset);
+    } catch (error) {
+      showNotice($("#inventory-status"), `Claim code created, but inventory refresh failed: ${error.message}`, "error");
+    }
   } catch (error) {
     showNotice($("#cashier-result"), error.message, "error");
   }
@@ -548,7 +700,16 @@ $("#topup-form").addEventListener("submit", async (event) => {
     formElement.reset();
     topupFingerprint = "";
     topupIdempotencyKey = "";
-    await loadAdmin();
+    try {
+      await loadAdmin();
+    } catch (error) {
+      showNotice($("#vehicle-earnings"), `Top-up completed, but dashboard refresh failed: ${error.message}`, "error");
+    }
+    try {
+      await loadCardInventory(inventoryOffset);
+    } catch (error) {
+      showNotice($("#inventory-status"), `Top-up completed, but inventory refresh failed: ${error.message}`, "error");
+    }
   } catch (error) {
     showNotice($("#cashier-result"), error.message, "error");
   } finally {

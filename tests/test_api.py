@@ -126,6 +126,7 @@ def test_account_registration_claims_card_and_hides_credentials(client):
 def test_operator_can_generate_and_riders_can_claim_card_batches(client):
     unauthenticated = client.post("/api/operator/cards/batch", json={"count": 2})
     assert unauthenticated.status_code == 401
+    assert client.get("/api/operator/cards").status_code == 401
     too_many = client.post(
         "/api/operator/cards/batch",
         headers=HEADERS,
@@ -158,9 +159,43 @@ def test_operator_can_generate_and_riders_can_claim_card_batches(client):
         and "$" in stored_hashes[card["card_id"]]
         for card in cards
     )
+    stock = client.get(
+        "/api/operator/cards",
+        headers=HEADERS,
+        params={"status": "unclaimed", "limit": 2},
+    ).json()
+    assert stock["total"] == 3
+    assert len(stock["cards"]) == 2
+    assert all(card["claim_code_ready"] for card in stock["cards"])
+    searched = client.get(
+        "/api/operator/cards",
+        headers=HEADERS,
+        params={"status": "unclaimed", "search": cards[0]["card_id"]},
+    ).json()
+    assert searched["total"] == 1
+    assert searched["cards"][0]["card_id"] == cards[0]["card_id"]
 
     register_account(client)
-    for card in cards:
+    for card in cards[:1]:
+        claimed = client.post(
+            "/api/cards/claim",
+            json={"qr_token": card["qr_token"], "claim_code": card["claim_code"]},
+        )
+        assert claimed.status_code == 200
+    assert client.get(
+        "/api/operator/cards",
+        headers=HEADERS,
+        params={"status": "unclaimed"},
+    ).json()["total"] == 2
+    claimed_inventory = client.get(
+        "/api/operator/cards",
+        headers=HEADERS,
+        params={"status": "claimed"},
+    ).json()
+    assert claimed_inventory["total"] == 1
+    assert claimed_inventory["cards"][0]["owner_name"] == "A Rider"
+
+    for card in cards[1:]:
         claimed = client.post(
             "/api/cards/claim",
             json={"qr_token": card["qr_token"], "claim_code": card["claim_code"]},
@@ -169,6 +204,33 @@ def test_operator_can_generate_and_riders_can_claim_card_batches(client):
     assert {card["card_id"] for card in client.get("/api/cards/mine").json()["cards"]} == {
         card["card_id"] for card in cards
     }
+    last_page = client.get(
+        "/api/operator/cards",
+        headers=HEADERS,
+        params={"status": "all", "limit": 2, "offset": 2},
+    ).json()
+    assert last_page["total"] == 3
+    assert len(last_page["cards"]) == 1
+
+    legacy_card = issue_card(client).json()
+    with main._connect() as db:
+        db.execute(
+            "UPDATE cards SET legacy_owner_name = ? WHERE id = ?",
+            ("Legacy Rider", legacy_card["card_id"]),
+        )
+        db.commit()
+    assert client.get(
+        "/api/operator/cards",
+        headers=HEADERS,
+        params={"status": "unclaimed"},
+    ).json()["total"] == 0
+    legacy_inventory = client.get(
+        "/api/operator/cards",
+        headers=HEADERS,
+        params={"status": "claimed", "search": legacy_card["card_id"]},
+    ).json()
+    assert legacy_inventory["total"] == 1
+    assert legacy_inventory["cards"][0]["owner_name"] == "Legacy Rider"
 
 
 def test_login_logout_and_operator_routes_are_separate(client):

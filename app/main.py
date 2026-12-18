@@ -17,7 +17,7 @@ from typing import Any, Generator, Literal
 
 import qrcode
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -615,6 +615,64 @@ def rider_session_status(request: Request, response: Response) -> dict[str, obje
     response.headers["Cache-Control"] = "no-store"
     user = _rider_from_request(request)
     return {"authenticated": user is not None, "user": user}
+
+
+@app.get("/api/operator/cards", dependencies=[Operator])
+def list_card_inventory(
+    response: Response,
+    status: Literal["unclaimed", "claimed", "frozen", "replaced", "all"] = "unclaimed",
+    search: str = Query(default="", max_length=80),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    filters: list[str] = []
+    params: list[object] = []
+    if status == "unclaimed":
+        filters.append("c.status = 'active' AND c.user_id IS NULL AND c.legacy_owner_name IS NULL")
+    elif status == "claimed":
+        filters.append(
+            "c.status = 'active' AND (c.user_id IS NOT NULL OR c.legacy_owner_name IS NOT NULL)"
+        )
+    elif status in {"frozen", "replaced"}:
+        filters.append("c.status = ?")
+        params.append(status)
+    if search.strip():
+        filters.append("LOWER(c.id) LIKE ?")
+        params.append(f"%{search.strip().lower()}%")
+    where_clause = f" WHERE {' AND '.join(filters)}" if filters else ""
+    with _connect() as db:
+        total = db.execute(
+            "SELECT COUNT(*) AS total FROM cards c" + where_clause,
+            tuple(params),
+        ).fetchone()["total"]
+        rows = db.execute(
+            "SELECT c.id, c.status, c.balance_cents, c.created_at, c.claimed_at, "
+            "c.replaced_by_card_id, c.claim_code_hash, "
+            "COALESCE(a.full_name, c.legacy_owner_name) AS owner_name "
+            "FROM cards c LEFT JOIN rider_accounts a ON a.id = c.user_id"
+            + where_clause
+            + " ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?",
+            tuple(params + [limit, offset]),
+        ).fetchall()
+    return {
+        "cards": [
+            {
+                "card_id": row["id"],
+                "status": row["status"],
+                "owner_name": row["owner_name"],
+                "balance": _cents_to_money(row["balance_cents"]),
+                "created_at": row["created_at"],
+                "claimed_at": row["claimed_at"],
+                "replaced_by_card_id": row["replaced_by_card_id"],
+                "claim_code_ready": row["claim_code_hash"] is not None,
+            }
+            for row in rows
+        ],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @app.post("/api/operator/cards", dependencies=[Operator], status_code=201)

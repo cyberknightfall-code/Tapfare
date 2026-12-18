@@ -34,6 +34,7 @@ The hosted app creates its account, card, session, and ledger tables in PostgreS
 - Rider email/password accounts with hashed passwords and hashed, HttpOnly-cookie session tokens.
 - Operator-issued, versioned QR cards; riders claim cards using a separate six-digit code with a five-attempt lockout.
 - Staff can issue up to 100 store cards per batch and print QR cards separately from matching claim-code slips.
+- Staff can search and filter card inventory, view stock/claimed/frozen/replaced states, print active QR cards, and reset claim codes for unclaimed stock.
 - Account-owned balance and ledger history, card freezing, and atomic reissue with balance transfer.
 - Cashier top-ups capped at ₱5,000 per card, with idempotency keys and append-only ledger entries.
 - Vehicle/route and flat-fare setup.
@@ -44,7 +45,7 @@ The hosted app creates its account, card, session, and ledger tables in PostgreS
 
 ## Rider and card workflow
 
-1. Staff sign in with `OPERATOR_API_KEY` and configure vehicles/routes. For store stock, generate a batch of up to 100 cards and print the QR cards and matching claim-code slips as separate sheets. Claim codes are shown once and only their hashes are stored; print the slips immediately, keep them separate from the QR cards, and pair each code by card ID. If a slip is lost, reset the code for that unclaimed card.
+1. Staff sign in with `OPERATOR_API_KEY` and configure vehicles/routes. Use Card inventory to check stock and find cards by ID. For store stock, generate a batch of up to 100 cards and print the QR cards and matching claim-code slips as separate sheets. Claim codes are shown once and only their hashes are stored; print the slips immediately, keep them separate from the QR cards, and pair each code by card ID. If a slip is lost, reset the code for that unclaimed card.
 2. At the store, give the rider the physical card and its matching six-digit claim code. The QR is printed on the card; never print the claim code on the QR card.
 3. The rider creates an account with an email and password, signs in, scans or enters the QR token, and enters the separate claim code to link the card.
 4. Cashiers load the card by ID. The per-card balance cap is ₱5,000; all loads, fares, and card replacements update the centavo ledger in the same transaction as the balance.

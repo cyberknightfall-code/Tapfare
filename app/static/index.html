@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=14">
+  <link rel="stylesheet" href="/static/styles.css?v=15">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
@@ -126,6 +126,24 @@
         </div>
         <div id="batch-result" class="result" aria-live="polite"></div>
         <div id="cashier-result" class="result" aria-live="polite"></div>
+        <section class="card-inventory">
+          <div class="section-title inventory-heading">
+            <div><p class="eyebrow">STORE CONTROL</p><h3>Card inventory</h3></div>
+            <button id="refresh-inventory" class="button secondary" type="button">Refresh inventory</button>
+          </div>
+          <form id="inventory-filter-form" class="inventory-filters">
+            <label>Search card ID<input name="search" maxlength="80" placeholder="e.g. BUS-12AB"></label>
+            <label>Card status<select name="status"><option value="unclaimed">In stock · unclaimed</option><option value="claimed">Claimed</option><option value="frozen">Frozen</option><option value="replaced">Replaced</option><option value="all">All cards</option></select></label>
+            <button class="button secondary" type="submit">Search</button>
+          </form>
+          <div id="inventory-status" class="result" role="status" aria-live="polite"></div>
+          <div id="inventory-results" class="table-wrap"></div>
+          <div class="inventory-pagination">
+            <button id="inventory-previous" class="button secondary" type="button" disabled>Previous</button>
+            <span id="inventory-page">No cards loaded</span>
+            <button id="inventory-next" class="button secondary" type="button" disabled>Next</button>
+          </div>
+        </section>
       </section>
 
       <section id="driver" class="panel">
@@ -170,6 +188,6 @@
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. Secure camera access requires HTTPS or localhost.</footer>
-  <script src="/static/app.js?v=14"></script>
+  <script src="/static/app.js?v=15"></script>
 </body>
 </html>
