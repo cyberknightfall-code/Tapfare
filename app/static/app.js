@@ -210,6 +210,10 @@ function renderRiderCards(cards) {
     return;
   }
   target.innerHTML = cards.map((card) => {
+    const cardIdSplit = card.card_id.indexOf("-");
+    const cardIdPrefix = cardIdSplit < 0 ? "" : card.card_id.slice(0, cardIdSplit + 1);
+    const cardIdSuffix = card.card_id.slice(cardIdPrefix.length);
+    const cardIdMarkup = `${escapeHtml(cardIdPrefix)}${(cardIdSuffix.match(/.{1,4}/g) || []).map(escapeHtml).join("<wbr>")}`;
     const qr = card.status === "active"
       ? `<img alt="QR pass for card ${escapeHtml(card.card_id)}" src="/api/cards/${encodeURIComponent(card.card_id)}/qr">`
       : `<div class="card-state">${escapeHtml(card.status)}</div>`;
@@ -222,7 +226,7 @@ function renderRiderCards(cards) {
     const cardActions = card.status === "replaced"
       ? ""
       : `${printAction}<button class="button secondary" type="button" data-card-action="freeze" data-card-id="${escapeHtml(card.card_id)}">${card.status === "frozen" ? "Unfreeze" : "Freeze"} card</button><button class="button secondary" type="button" data-card-action="reissue" data-card-id="${escapeHtml(card.card_id)}">Reissue card</button>`;
-    return `<article class="rider-card">${qr}<div class="rider-card-info"><div class="rider-card-title"><div><span class="card-label">TAP FARE CARD</span><h3>${escapeHtml(card.card_id)}</h3></div><span class="pill">${escapeHtml(card.status)}</span></div><div class="card-balance"><span>Available balance</span><strong>${money(card.balance)}</strong></div><div class="card-actions">${cardActions}</div><h4>Recent activity</h4>${activity}</div></article>`;
+    return `<article class="rider-card">${qr}<div class="rider-card-info"><div class="rider-card-title"><div><span class="card-label">TAP FARE CARD</span><h3>${cardIdMarkup}</h3></div><span class="pill">${escapeHtml(card.status)}</span></div><div class="card-balance"><span>Available balance</span><strong>${money(card.balance)}</strong></div><div class="card-actions">${cardActions}</div><h4>Recent activity</h4>${activity}</div></article>`;
   }).join("");
 }
 

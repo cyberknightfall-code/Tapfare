@@ -1,5 +1,5 @@
-const CACHE = "tap-fare-v9";
-const CORE = ["/", "/staff", "/static/index.html", "/static/styles.css?v=9", "/static/app.js?v=9", "/static/manifest.webmanifest"];
+const CACHE = "tap-fare-v11";
+const CORE = ["/", "/staff", "/static/index.html", "/static/styles.css?v=11", "/static/app.js?v=11", "/static/manifest.webmanifest"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(CORE)).then(() => self.skipWaiting()));
 });
