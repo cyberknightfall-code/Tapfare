@@ -14,7 +14,7 @@ $env:QR_SECRET = "choose-a-different-long-random-secret"
 uvicorn app.main:app --reload
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Riders create an email/password account, then claim an operator-issued card using its QR token and separate six-digit claim code. Staff must sign in with the operator key before cashier, driver, and operator tools are shown. API docs are available at `/docs`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Riders create an email/password account, then claim an operator-issued card using its QR token and separate six-digit claim code. The rider page does not display staff sign-in; staff use `/staff` and must verify the operator key before cashier, driver, and operator tools are shown. API docs are available at `/docs`.
 
 Without `DATABASE_URL`, the local database is created at `data/fares.db`; set `DB_PATH` to change it. Both secrets are required at every startup. Use long, independently generated values and keep `QR_SECRET` stable: changing it invalidates issued QR passes. New and existing card balances are limited to ₱5,000 for cashier loads.
 
@@ -25,7 +25,7 @@ The root `render.yaml` configures a Render web service and prompts for `DATABASE
 1. Create a Supabase project and copy its PostgreSQL connection string from **Project Settings → Database → Connection string**. Use the session pooler connection if the direct connection is unavailable from Render, and keep the password/URL private.
 2. Push this project to a private GitHub repository. Do not commit credentials, a `.env` file, or `data/fares.db`.
 3. In Render, choose **New → Blueprint**, connect the repository, and provide the three environment values when prompted. Generate new operator and QR secrets for the hosted service; do not reuse values shared in chat. Keep the QR secret stable after issuing passes.
-4. Wait for the deployment to become healthy, then open its Render URL and enter the hosted operator key in the UI.
+4. Wait for the deployment to become healthy, then open its Render URL followed by `/staff` and enter the hosted operator key in the staff portal.
 
 The hosted app creates its account, card, session, and ledger tables in PostgreSQL at startup. Existing prototype riders, balances, top-ups, and trips are migrated into the card and ledger tables; old cards need an operator-issued claim code and a newly printed QR before riders can claim them. Local SQLite records are not automatically copied. The free Render service sleeps when idle and may take about a minute to wake; Supabase Free projects pause after a week without activity. Treat this as a pilot until backups, email verification, and per-staff accounts are configured.
 

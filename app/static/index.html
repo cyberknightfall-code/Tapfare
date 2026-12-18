@@ -14,7 +14,6 @@
     <a class="brand" href="/">TAP<span>FARE</span></a>
     <nav aria-label="Main navigation">
       <a href="#rider-portal">Passenger / Rider</a>
-      <a href="#staff-access">Staff access</a>
       <span id="staff-nav" hidden><a href="#cashier">Cashier</a><a href="#driver">Driver</a><a href="#admin">Operator</a></span>
     </nav>
     <span id="network-status" class="network">Online</span>
@@ -29,7 +28,7 @@
     <section id="rider-portal" class="panel">
       <div class="section-title"><div><p class="eyebrow">PASSENGER / RIDER</p><h2>Rider account</h2></div></div>
       <p class="muted">Your account shows cards linked to you, their balances, and card activity. To add a card, scan or enter its QR token and the claim code supplied separately with the card.</p>
-      <div id="rider-auth">
+      <div id="rider-auth" hidden>
         <div class="split">
           <form id="rider-register-form" class="form-card">
             <h3>Create your account</h3>
@@ -61,7 +60,7 @@
       </section>
     </section>
 
-    <section id="staff-access" class="panel">
+    <section id="staff-access" class="panel" hidden>
       <div class="section-title"><div><p class="eyebrow">STAFF ONLY</p><h2>Staff sign in</h2></div></div>
       <form id="staff-login-form" class="inline-form">
         <label for="staff-key">Operator API key<input id="staff-key" type="password" autocomplete="current-password" placeholder="Enter the staff key configured by your operator" required></label>

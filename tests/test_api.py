@@ -53,6 +53,18 @@ def add_vehicle(client, plate="ABC-1234", fare="15.00"):
     )
 
 
+def test_staff_portal_is_separate_from_rider_home(client):
+    rider_page = client.get("/")
+    staff_page = client.get("/staff")
+
+    assert rider_page.status_code == 200
+    assert staff_page.status_code == 200
+    assert 'href="#staff-access"' not in rider_page.text
+    assert 'id="staff-access" class="panel" hidden' in rider_page.text
+    assert 'id="rider-auth" hidden' in rider_page.text
+    assert staff_page.text == rider_page.text
+
+
 def sync_trip(client, card, plate="ABC-1234", trip_id=None):
     return client.post(
         "/api/offline-sync/trips",

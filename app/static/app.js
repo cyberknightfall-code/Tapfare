@@ -1,4 +1,5 @@
 const $ = (selector) => document.querySelector(selector);
+const staffPortal = window.location.pathname === "/staff";
 const storage = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
@@ -145,9 +146,10 @@ function printCard(card) {
 }
 
 function setStaffAccess(enabled) {
-  $("#staff-tools").hidden = !enabled;
-  $("#staff-nav").hidden = !enabled;
-  $("#staff-access").hidden = enabled;
+  const visible = staffPortal && enabled;
+  $("#staff-tools").hidden = !visible;
+  $("#staff-nav").hidden = !visible;
+  $("#staff-access").hidden = !staffPortal || enabled;
 }
 
 async function loadVehicles() {
@@ -236,9 +238,13 @@ async function refreshRiderAccount() {
 async function restoreRiderAccount() {
   try {
     const session = await request("/api/auth/session");
-    if (!session.authenticated) return;
+    if (!session.authenticated) {
+      $("#rider-auth").hidden = false;
+      return;
+    }
     await refreshRiderAccount();
   } catch (error) {
+    $("#rider-auth").hidden = false;
     showNotice($("#rider-auth-status"), error.message, "error");
   }
 }
@@ -591,6 +597,15 @@ $("#vehicle-form").addEventListener("submit", async (event) => {
   }
 });
 
+if (staffPortal) {
+  $(".hero").hidden = true;
+  $("#rider-portal").hidden = true;
+  $("#staff-access").hidden = false;
+  $("nav > a[href='#rider-portal']").hidden = true;
+} else {
+  setStaffAccess(false);
+}
+
 window.addEventListener("online", () => {
   $("#network-status").textContent = "Online";
   $("#network-status").classList.remove("offline");
@@ -602,7 +617,10 @@ window.addEventListener("offline", () => {
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/static/sw.js").catch((error) => console.warn("Offline shell unavailable", error));
 }
-setQueueCount();
-renderVehicleOptions();
-restoreStaffAccess();
-restoreRiderAccount();
+if (staffPortal) {
+  setQueueCount();
+  renderVehicleOptions();
+  restoreStaffAccess();
+} else {
+  restoreRiderAccount();
+}

@@ -520,6 +520,11 @@ def home() -> FileResponse:
     return FileResponse(ROOT / "static" / "index.html")
 
 
+@app.get("/staff", include_in_schema=False)
+def staff_portal() -> FileResponse:
+    return FileResponse(ROOT / "static" / "index.html")
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
