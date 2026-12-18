@@ -244,14 +244,14 @@ async function refreshRiderAccount() {
 async function restoreRiderAccount() {
   try {
     const session = await request("/api/auth/session");
+    $("#rider-session-loading").hidden = true;
     if (!session.authenticated) {
-      $("#public-hero").hidden = false;
       $("#rider-auth").hidden = false;
       return;
     }
     await refreshRiderAccount();
   } catch (error) {
-    $("#public-hero").hidden = false;
+    $("#rider-session-loading").hidden = true;
     $("#rider-auth").hidden = false;
     showNotice($("#rider-auth-status"), error.message, "error");
   }

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=8">
+  <link rel="stylesheet" href="/static/styles.css?v=9">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
@@ -20,7 +20,7 @@
   </header>
 
   <main>
-    <section id="public-hero" class="hero wallet-hero" hidden>
+    <section id="public-hero" class="hero wallet-hero">
       <div class="wallet-hero-copy">
         <p class="eyebrow">TAP FARE · YOUR RIDES, ORGANIZED</p>
         <h1>Your everyday<br>transit wallet.</h1>
@@ -36,6 +36,7 @@
     <section id="rider-portal" class="panel wallet-shell">
       <div class="section-title wallet-page-heading"><div><p class="eyebrow">PASSENGER WALLET</p><h2>Your TAP Fare wallet</h2></div><span class="secure-badge"><span></span> Secure account</span></div>
       <p class="muted wallet-description">Manage linked fare cards, check balances, and keep track of recent activity.</p>
+      <div id="rider-session-loading" class="session-loading" role="status"><span class="loading-spinner" aria-hidden="true"></span><span>Checking your wallet…</span></div>
       <div id="rider-auth" hidden>
         <div class="auth-intro"><h3>Welcome to TAP Fare</h3><p>Sign in to your wallet or create an account to get started.</p></div>
         <div class="split auth-panels">
@@ -162,6 +163,6 @@
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. Secure camera access requires HTTPS or localhost.</footer>
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>
