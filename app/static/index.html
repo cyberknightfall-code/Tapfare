@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=11">
+  <link rel="stylesheet" href="/static/styles.css?v=14">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
@@ -104,6 +104,12 @@
             <p class="muted">Give the printed QR card and the one-time claim code to the rider separately.</p>
             <button class="button" type="submit">Create card and claim code</button>
           </form>
+          <form id="issue-card-batch-form" class="form-card">
+            <h3>Prepare store stock</h3>
+            <p class="muted">Create up to 100 unclaimed cards. Print QR cards and claim-code slips separately, matched by card ID.</p>
+            <label>Number of cards<input name="count" type="number" min="1" max="100" step="1" value="20" required></label>
+            <button class="button" type="submit">Generate card batch</button>
+          </form>
           <form id="reset-claim-form" class="form-card">
             <h3>Reissue an unclaimed card code</h3>
             <label>Card ID<input name="card_id" required placeholder="BUS-123456"></label>
@@ -118,6 +124,7 @@
             <button class="button" type="submit">Confirm load</button>
           </form>
         </div>
+        <div id="batch-result" class="result" aria-live="polite"></div>
         <div id="cashier-result" class="result" aria-live="polite"></div>
       </section>
 
@@ -163,6 +170,6 @@
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. Secure camera access requires HTTPS or localhost.</footer>
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=14"></script>
 </body>
 </html>

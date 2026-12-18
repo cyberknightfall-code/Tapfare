@@ -379,6 +379,10 @@ class TopupRequest(BaseModel):
     idempotency_key: uuid.UUID
 
 
+class CardBatchRequest(BaseModel):
+    count: int = Field(ge=1, le=100)
+
+
 class VehicleCreate(BaseModel):
     plate_number: str = Field(min_length=1, max_length=20)
     route_name: str = Field(min_length=1, max_length=120)
@@ -627,6 +631,30 @@ def issue_card() -> dict[str, object]:
         "status": "active",
         "balance": "0.00",
     }
+
+
+@app.post("/api/operator/cards/batch", dependencies=[Operator], status_code=201)
+def issue_card_batch(payload: CardBatchRequest) -> dict[str, object]:
+    claim_codes: list[tuple[str, str]] = []
+    for _ in range(payload.count):
+        claim_code = f"{secrets.randbelow(900_000) + 100_000:06d}"
+        claim_codes.append((claim_code, _hash_secret(claim_code)))
+    cards: list[dict[str, object]] = []
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        for claim_code, claim_code_hash in claim_codes:
+            card_id, token_version = _create_card(db, claim_code_hash=claim_code_hash)
+            cards.append(
+                {
+                    "card_id": card_id,
+                    "qr_token": _sign_qr_token(card_id, token_version),
+                    "claim_code": claim_code,
+                    "status": "active",
+                    "balance": "0.00",
+                }
+            )
+        db.commit()
+    return {"count": len(cards), "cards": cards}
 
 
 @app.post("/api/operator/cards/{card_id}/claim-code", dependencies=[Operator])

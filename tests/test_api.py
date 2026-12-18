@@ -123,6 +123,54 @@ def test_account_registration_claims_card_and_hides_credentials(client):
     assert "password_hash" not in duplicate_email.text
 
 
+def test_operator_can_generate_and_riders_can_claim_card_batches(client):
+    unauthenticated = client.post("/api/operator/cards/batch", json={"count": 2})
+    assert unauthenticated.status_code == 401
+    too_many = client.post(
+        "/api/operator/cards/batch",
+        headers=HEADERS,
+        json={"count": 101},
+    )
+    assert too_many.status_code == 422
+
+    response = client.post(
+        "/api/operator/cards/batch",
+        headers=HEADERS,
+        json={"count": 3},
+    )
+    assert response.status_code == 201
+    result = response.json()
+    cards = result["cards"]
+    assert result["count"] == 3
+    assert len({card["card_id"] for card in cards}) == 3
+    assert all(main._verify_qr_token(card["qr_token"]) == (card["card_id"], 1) for card in cards)
+    assert all(len(card["claim_code"]) == 6 and card["claim_code"].isdigit() for card in cards)
+    with main._connect() as db:
+        stored_hashes = {
+            row["id"]: row["claim_code_hash"]
+            for row in db.execute(
+                "SELECT id, claim_code_hash FROM cards WHERE id IN (?, ?, ?)",
+                tuple(card["card_id"] for card in cards),
+            ).fetchall()
+        }
+    assert all(
+        stored_hashes[card["card_id"]] != card["claim_code"]
+        and "$" in stored_hashes[card["card_id"]]
+        for card in cards
+    )
+
+    register_account(client)
+    for card in cards:
+        claimed = client.post(
+            "/api/cards/claim",
+            json={"qr_token": card["qr_token"], "claim_code": card["claim_code"]},
+        )
+        assert claimed.status_code == 200
+    assert {card["card_id"] for card in client.get("/api/cards/mine").json()["cards"]} == {
+        card["card_id"] for card in cards
+    }
+
+
 def test_login_logout_and_operator_routes_are_separate(client):
     register_account(client)
     client.post("/api/auth/logout")

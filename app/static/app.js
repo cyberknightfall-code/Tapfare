@@ -135,6 +135,16 @@ function renderIssuedCard(card, target, includeClaimCode = false) {
   target.innerHTML = `<article class="pass-card"><img alt="QR pass for card ${escapeHtml(card.card_id)}" src="/api/cards/${encodeURIComponent(card.card_id)}/qr"><div><strong>${escapeHtml(card.card_id)}</strong><p>Balance: <b>${money(card.balance)}</b></p><button class="button" type="button" data-print-card>Print QR card</button>${claimCode}</div></article>`;
 }
 
+function renderIssuedCardBatch(cards, target) {
+  const qrCards = cards.map((card) => (
+    `<article class="batch-card qr-batch-card"><img alt="QR pass for card ${escapeHtml(card.card_id)}" src="/api/cards/${encodeURIComponent(card.card_id)}/qr"><div><span>TAP FARE CARD</span><strong>${escapeHtml(card.card_id)}</strong><small>Scan to link this card</small></div></article>`
+  )).join("");
+  const claimSlips = cards.map((card) => (
+    `<article class="batch-card claim-batch-slip"><span>TAP FARE · CARD CLAIM CODE</span><strong>${escapeHtml(card.card_id)}</strong><b>${escapeHtml(card.claim_code)}</b><small>Give this code separately with the matching card.</small></article>`
+  )).join("");
+  target.innerHTML = `<div class="batch-result-heading"><div><h3>${cards.length} cards ready for store stock</h3><p class="muted">Print the QR cards and claim-code slips as separate sheets. Match them by card ID. Claim codes are shown once—print the slips now; reset a code if its slip is lost.</p></div><div class="batch-print-actions"><button class="button" type="button" data-batch-print="qr">Print QR cards</button><button class="button secondary" type="button" data-batch-print="codes">Print claim slips</button></div></div><div id="batch-print-status" class="result" aria-live="polite"></div><section id="batch-qr-sheet" class="batch-print-sheet"><h3>QR cards · attach one to each physical card</h3>${qrCards}</section><section id="batch-codes-sheet" class="batch-print-sheet"><h3>Claim codes · give each code separately</h3>${claimSlips}</section>`;
+}
+
 function printCard(card) {
   card.classList.add("print-target");
   document.body.classList.add("printing-card");
@@ -143,6 +153,16 @@ function printCard(card) {
     document.body.classList.remove("printing-card");
   }, { once: true });
   window.print();
+}
+
+async function printBatchSheet(sheet) {
+  const images = Array.from(sheet.querySelectorAll("img"));
+  await Promise.all(images.map((image) =>
+    image.decode().catch(() => {
+      throw new Error(`Could not load QR image for ${image.alt}`);
+    })
+  ));
+  printCard(sheet);
 }
 
 function setStaffAccess(enabled) {
@@ -440,7 +460,20 @@ $("#rider-cards").addEventListener("click", async (event) => {
   }
 });
 
-$("#cashier-result").addEventListener("click", (event) => {
+$("#cashier").addEventListener("click", async (event) => {
+  const batchButton = event.target.closest("button[data-batch-print]");
+  if (batchButton) {
+    const sheetId = batchButton.dataset.batchPrint === "qr" ? "batch-qr-sheet" : "batch-codes-sheet";
+    batchButton.disabled = true;
+    try {
+      await printBatchSheet(document.getElementById(sheetId));
+    } catch (error) {
+      showNotice($("#batch-print-status"), error.message, "error");
+    } finally {
+      batchButton.disabled = false;
+    }
+    return;
+  }
   const button = event.target.closest("button[data-print-card]");
   if (button) printCard(button.closest(".pass-card"));
 });
@@ -453,6 +486,31 @@ $("#issue-card-form").addEventListener("submit", async (event) => {
     const card = await request("/api/operator/cards", { method: "POST" }, true);
     renderIssuedCard(card, $("#cashier-result"), true);
     await loadAdmin();
+  } catch (error) {
+    showNotice($("#cashier-result"), error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#issue-card-batch-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const formElement = event.currentTarget;
+  const button = formElement.querySelector("button[type=submit]");
+  const count = Number(new FormData(formElement).get("count"));
+  button.disabled = true;
+  try {
+    const batch = await request(
+      "/api/operator/cards/batch",
+      { method: "POST", body: JSON.stringify({ count }) },
+      true
+    );
+    renderIssuedCardBatch(batch.cards, $("#batch-result"));
+    try {
+      await loadAdmin();
+    } catch (error) {
+      showNotice($("#vehicle-earnings"), `Batch created, but dashboard refresh failed: ${error.message}`, "error");
+    }
   } catch (error) {
     showNotice($("#cashier-result"), error.message, "error");
   } finally {
