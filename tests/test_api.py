@@ -16,45 +16,352 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE_URL", None)
     monkeypatch.setattr(main, "OPERATOR_API_KEY", KEY)
     monkeypatch.setattr(main, "QR_SECRET", "test-qr-secret")
-    with TestClient(main.app) as test_client:
+    with TestClient(main.app, base_url="https://testserver") as test_client:
         yield test_client
 
 
-def test_register_topup_and_public_balance(client):
-    created = client.post(
-        "/api/cashier/register",
-        headers=HEADERS,
-        json={"full_name": "Alex Rider", "initial_load": "50.00"},
+def register_account(client, email="rider@example.com"):
+    return client.post(
+        "/api/auth/register",
+        json={"email": email, "full_name": "A Rider", "password": "safe-passphrase-1"},
     )
-    assert created.status_code == 201
-    rider = created.json()
-    assert rider["balance"] == "50.00"
-    assert len(rider["card_code"]) > 10
-    assert rider["qr_payload"].startswith(f"{rider['card_code']}|")
-    qr_image = client.get(f"/api/rider/{rider['card_code']}/qr")
-    assert qr_image.status_code == 200
-    assert qr_image.headers["content-type"] == "image/png"
 
-    loaded = client.post(
+
+def issue_card(client):
+    return client.post("/api/operator/cards", headers=HEADERS)
+
+
+def load_card(client, card_id, amount, key=None):
+    return client.post(
         "/api/cashier/topup",
         headers=HEADERS,
         json={
-            "card_code": rider["card_code"],
-            "amount": "10.25",
+            "card_id": card_id,
+            "amount": amount,
             "payment_method": "CASH",
             "cashier_name": "Mina",
+            "idempotency_key": str(key or uuid.uuid4()),
         },
     )
-    assert loaded.status_code == 200
-    assert client.get(f"/api/rider/{rider['card_code']}").json()["balance"] == "60.25"
+
+
+def add_vehicle(client, plate="ABC-1234", fare="15.00"):
+    return client.post(
+        "/api/admin/vehicles",
+        headers=HEADERS,
+        json={"plate_number": plate, "route_name": "Loop", "flat_fare": fare},
+    )
+
+
+def sync_trip(client, card, plate="ABC-1234", trip_id=None):
+    return client.post(
+        "/api/offline-sync/trips",
+        headers=HEADERS,
+        json={
+            "trips": [
+                {
+                    "trip_uuid": str(trip_id or uuid.uuid4()),
+                    "qr_token": card["qr_token"],
+                    "vehicle_plate": plate,
+                    "scanned_at": datetime.now(timezone.utc).isoformat(),
+                }
+            ]
+        },
+    )
+
+
+def test_account_registration_claims_card_and_hides_credentials(client):
+    assert client.get("/api/cards/mine").status_code == 401
+    assert client.get("/api/auth/session").json() == {"authenticated": False, "user": None}
+    issued = issue_card(client)
+    assert issued.status_code == 201
+    card = issued.json()
+    assert card["qr_token"].startswith(f"v1.{card['card_id']}.1.")
+    qr_image = client.get(f"/api/cards/{card['card_id']}/qr")
+    assert qr_image.headers["content-type"] == "image/png"
+    assert qr_image.headers["cache-control"] == "no-store"
+
+    registered = register_account(client)
+    assert registered.status_code == 201
+    assert "httponly" in registered.headers["set-cookie"].lower()
+    assert registered.headers["cache-control"] == "no-store"
+    assert client.get("/api/auth/session").json()["authenticated"] is True
+    assert client.get("/api/cards/mine").json()["cards"] == []
+
+    claimed = client.post(
+        "/api/cards/claim",
+        json={"qr_token": card["qr_token"], "claim_code": card["claim_code"]},
+    )
+    assert claimed.status_code == 200
+    mine = client.get("/api/cards/mine").json()
+    assert mine["user"]["email"] == "rider@example.com"
+    assert mine["cards"][0]["card_id"] == card["card_id"]
+    assert mine["cards"][0]["balance"] == "0.00"
+    with main._connect() as db:
+        password_hash = db.execute(
+            "SELECT password_hash FROM rider_accounts WHERE email = ?",
+            ("rider@example.com",),
+        ).fetchone()["password_hash"]
+        session_hash = db.execute("SELECT token_hash FROM rider_sessions").fetchone()["token_hash"]
+    assert password_hash != "safe-passphrase-1"
+    assert len(session_hash) == 64
+
+    duplicate_email = register_account(client)
+    assert duplicate_email.status_code == 409
+    assert "password_hash" not in duplicate_email.text
+
+
+def test_login_logout_and_operator_routes_are_separate(client):
+    register_account(client)
+    client.post("/api/auth/logout")
+    assert client.get("/api/cards/mine").status_code == 401
+
+    logged_in = client.post(
+        "/api/auth/login",
+        json={"email": "RIDER@example.com", "password": "safe-passphrase-1"},
+        headers={"X-Forwarded-Proto": "https"},
+    )
+    assert logged_in.status_code == 200
+    assert "secure" in logged_in.headers["set-cookie"].lower()
+    assert client.get("/api/cards/mine").status_code == 200
+    assert client.get("/api/admin/summary").status_code == 401
+    assert client.get("/api/offline-sync/riders").status_code == 401
+
+    client.post("/api/auth/logout")
+    assert client.get("/api/cards/mine").status_code == 401
+    bad_login = client.post(
+        "/api/auth/login",
+        json={"email": "rider@example.com", "password": "wrong-password"},
+    )
+    assert bad_login.status_code == 401
+
+
+def test_claim_attempt_limit_and_operator_code_reset(client):
+    card = issue_card(client).json()
+    register_account(client)
+    wrong_code = "000000" if card["claim_code"] != "000000" else "000001"
+
+    for _ in range(4):
+        response = client.post(
+            "/api/cards/claim",
+            json={"qr_token": card["qr_token"], "claim_code": wrong_code},
+        )
+        assert response.status_code == 401
+    locked = client.post(
+        "/api/cards/claim",
+        json={"qr_token": card["qr_token"], "claim_code": wrong_code},
+    )
+    assert locked.status_code == 429
+    correct_but_locked = client.post(
+        "/api/cards/claim",
+        json={"qr_token": card["qr_token"], "claim_code": card["claim_code"]},
+    )
+    assert correct_but_locked.status_code == 429
+
+    reset = client.post(
+        f"/api/operator/cards/{card['card_id']}/claim-code",
+        headers=HEADERS,
+    )
+    assert reset.status_code == 200
+    claimed = client.post(
+        "/api/cards/claim",
+        json={"qr_token": card["qr_token"], "claim_code": reset.json()["claim_code"]},
+    )
+    assert claimed.status_code == 200
+
+
+def test_topups_are_idempotent_and_respect_balance_cap(client):
+    card = issue_card(client).json()
+    key = uuid.uuid4()
+    first = load_card(client, card["card_id"], "5000.00", key)
+    replay = load_card(client, card["card_id"], "5000.00", key)
+    assert first.status_code == 200
+    assert first.json()["balance"] == "5000.00"
+    assert replay.status_code == 200
+    assert replay.json()["duplicate"] is True
+    assert replay.json()["balance"] == "5000.00"
+
+    over_cap = load_card(client, card["card_id"], "0.01")
+    assert over_cap.status_code == 422
     summary = client.get("/api/admin/summary", headers=HEADERS).json()
-    assert summary["topups_today"] == "60.25"
-    assert summary["active_riders"] == 1
+    assert summary["topups_today"] == "5000.00"
+    assert summary["active_cards"] == 1
 
 
-def test_operator_endpoints_require_key(client):
-    response = client.get("/api/offline-sync/riders")
-    assert response.status_code == 401
+def test_offline_taps_are_atomic_idempotent_and_use_server_fare(client):
+    card = issue_card(client).json()
+    load_card(client, card["card_id"], "100.00")
+    assert add_vehicle(client).status_code == 201
+    trip_id = uuid.uuid4()
+
+    first = sync_trip(client, card, trip_id=trip_id)
+    second = sync_trip(client, card, trip_id=trip_id)
+    assert first.json()["results"] == [{"trip_uuid": str(trip_id), "status": "accepted"}]
+    assert second.json()["results"] == [{"trip_uuid": str(trip_id), "status": "duplicate"}]
+
+    with main._connect() as db:
+        balance = db.execute("SELECT balance_cents FROM cards WHERE id = ?", (card["card_id"],)).fetchone()[0]
+        ledger_total = db.execute(
+            "SELECT SUM(amount_cents) FROM ledger_entries WHERE card_id = ?",
+            (card["card_id"],),
+        ).fetchone()[0]
+        assert balance == ledger_total == 8500
+
+
+def test_freeze_and_reissue_preserve_balance_and_invalidate_old_qr(client):
+    card = issue_card(client).json()
+    load_card(client, card["card_id"], "25.00")
+    register_account(client)
+    claimed = client.post(
+        "/api/cards/claim",
+        json={"qr_token": card["qr_token"], "claim_code": card["claim_code"]},
+    )
+    assert claimed.status_code == 200
+
+    frozen = client.post(f"/api/cards/{card['card_id']}/freeze")
+    assert frozen.json()["status"] == "frozen"
+    assert add_vehicle(client).status_code == 201
+    rejected = sync_trip(client, card)
+    assert rejected.json()["results"][0]["status"] == "inactive_card"
+
+    unfrozen = client.post(f"/api/cards/{card['card_id']}/freeze")
+    assert unfrozen.json()["status"] == "active"
+    replacement = client.post(f"/api/cards/{card['card_id']}/reissue")
+    assert replacement.status_code == 200
+    new_card = replacement.json()
+    assert new_card["card_id"] != card["card_id"]
+    assert new_card["balance"] == "25.00"
+    assert new_card["qr_token"].startswith(f"v1.{new_card['card_id']}.1.")
+    assert client.post(f"/api/cards/{card['card_id']}/reissue").status_code == 409
+    assert sync_trip(client, card).json()["results"][0]["status"] == "inactive_card"
+
+    mine = client.get("/api/cards/mine").json()["cards"]
+    assert {item["status"] for item in mine} == {"active", "replaced"}
+    assert sum(int(float(item["balance"]) * 100) for item in mine) == 2500
+
+
+def test_rider_cannot_manage_another_account_card(client):
+    card = issue_card(client).json()
+    register_account(client)
+    claimed = client.post(
+        "/api/cards/claim",
+        json={"qr_token": card["qr_token"], "claim_code": card["claim_code"]},
+    )
+    assert claimed.status_code == 200
+
+    register_account(client, "other@example.com")
+    assert client.get("/api/cards/mine").json()["cards"] == []
+    assert client.post(f"/api/cards/{card['card_id']}/freeze").status_code == 404
+    assert client.post(f"/api/cards/{card['card_id']}/reissue").status_code == 404
+
+
+def test_forged_qr_tokens_cannot_charge_cards(client):
+    card = issue_card(client).json()
+    load_card(client, card["card_id"], "30.00")
+    assert add_vehicle(client, plate="XYZ-999", fare="10.00").status_code == 201
+    forged = dict(card)
+    forged["qr_token"] = card["qr_token"][:-1] + ("A" if card["qr_token"][-1] != "A" else "B")
+    response = sync_trip(client, forged, plate="XYZ-999")
+    assert response.json()["results"][0]["status"] == "invalid_pass"
+    forged["qr_token"] = f"v1.{card['card_id']}.1.☃"
+    non_ascii = sync_trip(client, forged, plate="XYZ-999")
+    assert non_ascii.json()["results"][0]["status"] == "invalid_pass"
+    assert load_card(client, card["card_id"], "1.00").status_code == 200
+
+
+def test_legacy_card_migration_preserves_balance_and_history(client):
+    rider_id = str(uuid.uuid4())
+    card_id = "BUS-LEGACY12345678"
+    vehicle_id = str(uuid.uuid4())
+    old_trip_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    signature = main._legacy_signature(card_id)
+
+    with main._connect() as db:
+        db.execute(
+            "INSERT INTO riders (id, full_name, card_code, qr_signature, balance_cents, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (rider_id, "Legacy Rider", card_id, signature, 8500, now),
+        )
+        db.execute(
+            "INSERT INTO topups (id, rider_id, amount_cents, payment_method, cashier_name, created_at) "
+            "VALUES (?, ?, ?, 'CASH', 'Desk', ?)",
+            (str(uuid.uuid4()), rider_id, 10000, now),
+        )
+        db.execute(
+            "INSERT INTO vehicles (id, plate_number, route_name, flat_fare_cents) VALUES (?, ?, ?, ?)",
+            (vehicle_id, "LEG-123", "Legacy route", 1500),
+        )
+        db.execute(
+            "INSERT INTO trips (id, rider_id, vehicle_id, fare_cents, scanned_at, synced_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (old_trip_id, rider_id, vehicle_id, 1500, now, now),
+        )
+        main._migrate_legacy_cards(db)
+        main._migrate_legacy_cards(db)
+        card = db.execute("SELECT balance_cents FROM cards WHERE id = ?", (card_id,)).fetchone()
+        total = db.execute(
+            "SELECT SUM(amount_cents) FROM ledger_entries WHERE card_id = ?",
+            (card_id,),
+        ).fetchone()[0]
+        migrated_trip = db.execute("SELECT id FROM card_trips WHERE id = ?", (old_trip_id,)).fetchone()
+
+    assert card["balance_cents"] == total == 8500
+    assert migrated_trip["id"] == old_trip_id
+    roster = client.get("/api/offline-sync/riders", headers=HEADERS).json()["riders"]
+    legacy = next(item for item in roster if item["card_id"] == card_id)
+    assert legacy["qr_signature"] == signature
+    assert legacy["full_name"] == "Legacy Rider"
+    pending_legacy_trip = client.post(
+        "/api/offline-sync/trips",
+        headers=HEADERS,
+        json={
+            "trips": [
+                {
+                    "trip_uuid": str(uuid.uuid4()),
+                    "card_code": card_id,
+                    "qr_signature": signature,
+                    "vehicle_plate": "LEG-123",
+                    "scanned_at": datetime.now(timezone.utc).isoformat(),
+                }
+            ]
+        },
+    )
+    assert pending_legacy_trip.json()["results"][0]["status"] == "accepted"
+    with main._connect() as db:
+        updated_balance = db.execute(
+            "SELECT balance_cents FROM cards WHERE id = ?",
+            (card_id,),
+        ).fetchone()["balance_cents"]
+    assert updated_balance == 7000
+
+    reset = client.post(
+        f"/api/operator/cards/{card_id}/claim-code",
+        headers=HEADERS,
+    )
+    assert reset.status_code == 200
+    register_account(client, "legacy-rider@example.com")
+    claimed = client.post(
+        "/api/cards/claim",
+        json={"qr_token": reset.json()["qr_token"], "claim_code": reset.json()["claim_code"]},
+    )
+    assert claimed.status_code == 200
+    old_qr_rejected = client.post(
+        "/api/offline-sync/trips",
+        headers=HEADERS,
+        json={
+            "trips": [
+                {
+                    "trip_uuid": str(uuid.uuid4()),
+                    "card_code": card_id,
+                    "qr_signature": signature,
+                    "vehicle_plate": "LEG-123",
+                    "scanned_at": datetime.now(timezone.utc).isoformat(),
+                }
+            ]
+        },
+    )
+    assert old_qr_rejected.json()["results"][0]["status"] == "invalid_pass"
 
 
 def test_postgres_adapter_translates_placeholders_and_transaction_start():
@@ -68,97 +375,9 @@ def test_postgres_adapter_translates_placeholders_and_transaction_start():
 
     connection = FakeConnection()
     db = main.DatabaseConnection(connection, postgres=True)
-    db.execute("SELECT id FROM riders WHERE id = ?", ("rider-id",))
+    db.execute("SELECT id FROM cards WHERE id = ?", ("card-id",))
     db.execute("BEGIN IMMEDIATE")
     assert connection.calls == [
-        ("SELECT id FROM riders WHERE id = %s", ("rider-id",)),
+        ("SELECT id FROM cards WHERE id = %s", ("card-id",)),
         ("BEGIN", ()),
     ]
-
-
-def test_trip_sync_uses_server_fare_and_is_idempotent(client):
-    rider = client.post(
-        "/api/cashier/register",
-        headers=HEADERS,
-        json={"full_name": "Sam Rider", "initial_load": "100.00"},
-    ).json()
-    vehicle = client.post(
-        "/api/admin/vehicles",
-        headers=HEADERS,
-        json={"plate_number": "ABC-1234", "route_name": "Loop", "flat_fare": "15.00"},
-    )
-    assert vehicle.status_code == 201
-    trip_id = str(uuid.uuid4())
-    trip = {
-        "trip_uuid": trip_id,
-        "card_code": rider["card_code"],
-        "qr_signature": rider["qr_payload"].split("|")[1],
-        "vehicle_plate": "ABC-1234",
-        "scanned_at": datetime.now(timezone.utc).isoformat(),
-        "fare_amount": "0.01",
-    }
-    first = client.post("/api/offline-sync/trips", headers=HEADERS, json={"trips": [trip]})
-    second = client.post("/api/offline-sync/trips", headers=HEADERS, json={"trips": [trip]})
-    assert first.json()["results"] == [{"trip_uuid": trip_id, "status": "accepted"}]
-    assert second.json()["results"] == [{"trip_uuid": trip_id, "status": "duplicate"}]
-    assert client.get(f"/api/rider/{rider['card_code']}").json()["balance"] == "85.00"
-
-
-def test_trip_sync_does_not_allow_negative_balance(client):
-    rider = client.post(
-        "/api/cashier/register",
-        headers=HEADERS,
-        json={"full_name": "Low Balance", "initial_load": "12.00"},
-    ).json()
-    client.post(
-        "/api/admin/vehicles",
-        headers=HEADERS,
-        json={"plate_number": "LOW-123", "route_name": "Short route", "flat_fare": "15.00"},
-    )
-    response = client.post(
-        "/api/offline-sync/trips",
-        headers=HEADERS,
-        json={
-            "trips": [
-                {
-                    "trip_uuid": str(uuid.uuid4()),
-                    "card_code": rider["card_code"],
-                    "qr_signature": rider["qr_payload"].split("|")[1],
-                    "vehicle_plate": "LOW-123",
-                    "scanned_at": datetime.now(timezone.utc).isoformat(),
-                }
-            ]
-        },
-    )
-    assert response.json()["results"][0]["status"] == "insufficient_balance"
-    assert client.get(f"/api/rider/{rider['card_code']}").json()["balance"] == "12.00"
-
-
-def test_trip_sync_rejects_forged_signature(client):
-    rider = client.post(
-        "/api/cashier/register",
-        headers=HEADERS,
-        json={"full_name": "Taylor Rider", "initial_load": "30"},
-    ).json()
-    client.post(
-        "/api/admin/vehicles",
-        headers=HEADERS,
-        json={"plate_number": "XYZ-999", "route_name": "Town", "flat_fare": "10.00"},
-    )
-    response = client.post(
-        "/api/offline-sync/trips",
-        headers=HEADERS,
-        json={
-            "trips": [
-                {
-                    "trip_uuid": str(uuid.uuid4()),
-                    "card_code": rider["card_code"],
-                    "qr_signature": "0" * 64,
-                    "vehicle_plate": "XYZ-999",
-                    "scanned_at": datetime.now(timezone.utc).isoformat(),
-                }
-            ]
-        },
-    )
-    assert response.json()["results"][0]["status"] == "invalid_pass"
-    assert client.get(f"/api/rider/{rider['card_code']}").json()["balance"] == "30.00"

@@ -13,90 +13,131 @@
   <header class="topbar">
     <a class="brand" href="/">TAP<span>FARE</span></a>
     <nav aria-label="Main navigation">
-      <a href="#cashier">Cashier</a><a href="#driver">Driver</a><a href="#admin">Operator</a><a href="#rider">Rider</a>
+      <a href="#rider-portal">Passenger / Rider</a>
+      <a href="#staff-access">Staff access</a>
+      <span id="staff-nav" hidden><a href="#cashier">Cashier</a><a href="#driver">Driver</a><a href="#admin">Operator</a></span>
     </nav>
     <span id="network-status" class="network">Online</span>
   </header>
 
   <main>
     <section class="hero">
-      <div><p class="eyebrow">LOCAL TRANSIT · SIMPLE FARES</p><h1>Tap in. Ride easy.</h1><p>Commuter passes, offline-ready scanning, and clear fare records.</p></div>
-      <a class="button light" href="#driver">Open driver scanner</a>
+      <div><p class="eyebrow">LOCAL TRANSIT · SIMPLE FARES</p><h1>Your card. Your balance.</h1><p>Create a rider account to claim, manage, and protect your fare card.</p></div>
+      <a class="button light" href="#rider-portal">Open rider account</a>
     </section>
 
-    <section class="operator-key panel">
-      <label for="operator-key">Operator / driver API key</label>
-      <input id="operator-key" type="password" autocomplete="current-password" placeholder="Enter configured API key">
-      <button id="save-key" class="button">Use for this tab</button>
-      <div id="operator-status" class="notice" role="status" aria-live="polite" hidden></div>
-      <small>Required for cashier, driver sync, and operator tools. Rider balance lookup is public by card code.</small>
-    </section>
-
-    <section id="cashier" class="panel">
-      <div class="section-title"><div><p class="eyebrow">TERMINAL</p><h2>Cashier booth</h2></div></div>
-      <div class="split">
-        <form id="register-form" class="form-card">
-          <h3>Register a commuter</h3>
-          <label>Full name<input name="full_name" required maxlength="120" placeholder="e.g. Juan Dela Cruz"></label>
-          <label>Initial load (₱)<input name="initial_load" type="number" min="0" step="0.01" value="0"></label>
-          <button class="button" type="submit">Create pass</button>
-        </form>
-        <form id="topup-form" class="form-card">
-          <h3>Add load</h3>
-          <label>Card code<input name="card_code" required placeholder="BUS-123456"></label>
-          <label>Amount (₱)<input name="amount" type="number" min="0.01" step="0.01" required></label>
-          <label>Payment method<select name="payment_method"><option value="CASH">Cash</option><option value="GCASH_QR">GCash QR</option></select></label>
-          <label>Cashier name<input name="cashier_name" maxlength="120" value="Cashier"></label>
-          <button class="button" type="submit">Confirm load</button>
-        </form>
-      </div>
-      <div id="cashier-result" class="result" aria-live="polite"></div>
-    </section>
-
-    <section id="driver" class="panel">
-      <div class="section-title"><div><p class="eyebrow">ON THE ROAD</p><h2>Driver scanner</h2></div><span id="queue-count" class="pill">0 queued</span></div>
-      <div class="driver-controls">
-        <label>Bus / vehicle<select id="vehicle-select"><option value="">Choose a vehicle</option></select></label>
-        <button id="download-roster" class="button">Download rider list</button>
-        <button id="sync-trips" class="button secondary">Sync queued trips</button>
-      </div>
-      <p id="offline-info" class="muted">Download the rider list while online before starting your route.</p>
-      <div class="scanner-layout">
-        <div><div id="reader"></div><button id="start-camera" class="button">Start camera</button><button id="stop-camera" class="button secondary" hidden>Stop camera</button></div>
-        <div class="form-card">
-          <h3>Manual fallback</h3>
-          <p class="muted">Enter a card code only when you can verify the printed pass with the rider roster. Offline scans are checked against the server during sync.</p>
-          <form id="manual-form"><label>Card code<input name="card_code" placeholder="BUS-123456" required></label><button class="button" type="submit">Record fare</button></form>
-          <div id="driver-result" class="scan-result" aria-live="assertive">Ready to scan</div>
+    <section id="rider-portal" class="panel">
+      <div class="section-title"><div><p class="eyebrow">PASSENGER / RIDER</p><h2>Rider account</h2></div></div>
+      <p class="muted">Your account shows cards linked to you, their balances, and card activity. To add a card, scan or enter its QR token and the claim code supplied separately with the card.</p>
+      <div id="rider-auth">
+        <div class="split">
+          <form id="rider-register-form" class="form-card">
+            <h3>Create your account</h3>
+            <label>Full name<input name="full_name" required maxlength="120" autocomplete="name" placeholder="e.g. Juan Dela Cruz"></label>
+            <label>Email<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label>
+            <label>Password<input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+            <button class="button" type="submit">Create account</button>
+          </form>
+          <form id="rider-login-form" class="form-card">
+            <h3>Sign in</h3>
+            <label>Email<input name="email" type="email" required maxlength="254" autocomplete="username"></label>
+            <label>Password<input name="password" type="password" required minlength="8" maxlength="128" autocomplete="current-password"></label>
+            <button class="button secondary" type="submit">Sign in</button>
+          </form>
         </div>
       </div>
-    </section>
-
-    <section id="admin" class="panel">
-      <div class="section-title"><div><p class="eyebrow">OPERATIONS</p><h2>Operator dashboard</h2></div><button id="refresh-admin" class="button secondary">Refresh</button></div>
-      <div class="cards">
-        <article class="stat"><span>Load collected today</span><strong id="stat-topups">₱—</strong></article>
-        <article class="stat"><span>Fares collected today</span><strong id="stat-fares">₱—</strong></article>
-        <article class="stat"><span>Rides today</span><strong id="stat-rides">—</strong></article>
-        <article class="stat"><span>Active riders</span><strong id="stat-riders">—</strong></article>
-      </div>
-      <div class="split">
-        <div><h3>Vehicles</h3><div id="vehicle-earnings" class="table-wrap"></div></div>
-        <form id="vehicle-form" class="form-card">
-          <h3>Add vehicle / route</h3>
-          <label>Plate number<input name="plate_number" required placeholder="ABC-1234"></label>
-          <label>Route name<input name="route_name" required placeholder="Terminal A - Poblacion Loop"></label>
-          <label>Flat fare (₱)<input name="flat_fare" type="number" min="0.01" step="0.01" required></label>
-          <button class="button" type="submit">Save vehicle</button>
+      <div id="rider-auth-status" class="result" role="status" aria-live="polite"></div>
+      <section id="rider-account" hidden>
+        <div class="section-title"><div><p class="eyebrow">SIGNED IN</p><h3 id="rider-account-name"></h3></div><button id="rider-sign-out" class="button secondary" type="button">Sign out</button></div>
+        <form id="claim-card-form" class="form-card claim-form">
+          <h3>Claim a card</h3>
+          <label>QR token<input name="qr_token" required maxlength="256" placeholder="Scan the card QR or enter its token"></label>
+          <div class="claim-scan-controls"><button id="start-claim-camera" class="button secondary" type="button">Scan card QR</button><button id="stop-claim-camera" class="button secondary" type="button" hidden>Stop camera</button></div>
+          <div id="claim-reader" class="claim-reader" hidden></div>
+          <label>Separate 6-digit claim code<input name="claim_code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000"></label>
+          <button class="button" type="submit">Link card to my account</button>
         </form>
-      </div>
-      <h3>Recent trips</h3><div id="recent-trips" class="table-wrap"></div>
+        <div id="rider-cards" class="rider-cards"></div>
+      </section>
     </section>
 
-    <section id="rider" class="panel">
-      <div class="section-title"><div><p class="eyebrow">COMMUTER</p><h2>Check your pass</h2></div></div>
-      <form id="rider-form" class="inline-form"><label>Card code<input name="card_code" required placeholder="BUS-123456"></label><button class="button" type="submit">Check balance</button></form>
-      <div id="rider-result" class="result"></div>
+    <section id="staff-access" class="panel">
+      <div class="section-title"><div><p class="eyebrow">STAFF ONLY</p><h2>Staff sign in</h2></div></div>
+      <form id="staff-login-form" class="inline-form">
+        <label for="staff-key">Operator API key<input id="staff-key" type="password" autocomplete="current-password" placeholder="Enter the staff key configured by your operator" required></label>
+        <button id="staff-sign-in" class="button" type="submit">Sign in</button>
+      </form>
+      <div id="operator-status" class="notice" role="status" aria-live="polite" hidden></div>
+      <p class="muted">Cashier, driver, and operator tools are only shown after staff sign-in.</p>
+    </section>
+
+    <section id="staff-tools" hidden>
+      <div class="section-title panel"><div><p class="eyebrow">STAFF PORTAL</p><h2>Operations tools</h2></div><button id="staff-sign-out" class="button secondary" type="button">Sign out</button></div>
+
+      <section id="cashier" class="panel">
+        <div class="section-title"><div><p class="eyebrow">TERMINAL</p><h2>Card desk</h2></div></div>
+        <div class="split">
+          <form id="issue-card-form" class="form-card">
+            <h3>Issue a card</h3>
+            <p class="muted">Give the printed QR card and the one-time claim code to the rider separately.</p>
+            <button class="button" type="submit">Create card and claim code</button>
+          </form>
+          <form id="reset-claim-form" class="form-card">
+            <h3>Reissue an unclaimed card code</h3>
+            <label>Card ID<input name="card_id" required placeholder="BUS-123456"></label>
+            <button class="button secondary" type="submit">Generate new claim code</button>
+          </form>
+          <form id="topup-form" class="form-card">
+            <h3>Add load</h3>
+            <label>Card ID<input name="card_id" required placeholder="BUS-123456"></label>
+            <label>Amount (₱)<input name="amount" type="number" min="0.01" step="0.01" required></label>
+            <label>Payment method<select name="payment_method"><option value="CASH">Cash</option><option value="GCASH_QR">GCash QR</option></select></label>
+            <label>Cashier name<input name="cashier_name" maxlength="120" value="Cashier"></label>
+            <button class="button" type="submit">Confirm load</button>
+          </form>
+        </div>
+        <div id="cashier-result" class="result" aria-live="polite"></div>
+      </section>
+
+      <section id="driver" class="panel">
+        <div class="section-title"><div><p class="eyebrow">ON THE ROAD</p><h2>Driver scanner</h2></div><span id="queue-count" class="pill">0 queued</span></div>
+        <div class="driver-controls">
+          <label>Bus / vehicle<select id="vehicle-select"><option value="">Choose a vehicle</option></select></label>
+          <button id="download-roster" class="button">Download active-card list</button>
+          <button id="sync-trips" class="button secondary">Sync queued trips</button>
+        </div>
+        <p id="offline-info" class="muted">Download the rider list while online before starting your route.</p>
+        <div class="scanner-layout">
+          <div><div id="reader"></div><button id="start-camera" class="button">Start camera</button><button id="stop-camera" class="button secondary" hidden>Stop camera</button></div>
+          <div class="form-card">
+            <h3>Manual fallback</h3>
+            <p class="muted">Enter a card ID only when you can verify the printed pass with the downloaded roster. Offline scans are checked against the server during sync.</p>
+            <form id="manual-form"><label>Card ID<input name="card_id" placeholder="BUS-123456" required></label><button class="button" type="submit">Record fare</button></form>
+            <div id="driver-result" class="scan-result" aria-live="assertive">Ready to scan</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="admin" class="panel">
+        <div class="section-title"><div><p class="eyebrow">OPERATIONS</p><h2>Operator dashboard</h2></div><button id="refresh-admin" class="button secondary">Refresh</button></div>
+        <div class="cards">
+          <article class="stat"><span>Load collected today</span><strong id="stat-topups">₱—</strong></article>
+          <article class="stat"><span>Fares collected today</span><strong id="stat-fares">₱—</strong></article>
+          <article class="stat"><span>Rides today</span><strong id="stat-rides">—</strong></article>
+          <article class="stat"><span>Active cards</span><strong id="stat-cards">—</strong></article>
+        </div>
+        <div class="split">
+          <div><h3>Vehicles</h3><div id="vehicle-earnings" class="table-wrap"></div></div>
+          <form id="vehicle-form" class="form-card">
+            <h3>Add vehicle / route</h3>
+            <label>Plate number<input name="plate_number" required placeholder="ABC-1234"></label>
+            <label>Route name<input name="route_name" required placeholder="Terminal A - Poblacion Loop"></label>
+            <label>Flat fare (₱)<input name="flat_fare" type="number" min="0.01" step="0.01" required></label>
+            <button class="button" type="submit">Save vehicle</button>
+          </form>
+        </div>
+        <h3>Recent trips</h3><div id="recent-trips" class="table-wrap"></div>
+      </section>
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. Secure camera access requires HTTPS or localhost.</footer>

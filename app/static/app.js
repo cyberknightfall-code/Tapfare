@@ -7,11 +7,15 @@ const auth = () => ({ Authorization: `Bearer ${sessionStorage.getItem("operatorK
 const money = (value) => `₱${Number(value).toFixed(2)}`;
 let scanner = null;
 let scannerRunning = false;
+let claimScanner = null;
+let claimScannerRunning = false;
 let audioContext = null;
 let roster = storage.get("tap-roster", []);
 let queue = storage.get("tap-trip-queue", []);
 let vehicles = storage.get("tap-vehicles", []);
 let lastScans = storage.get("tap-last-scans", {});
+let topupFingerprint = "";
+let topupIdempotencyKey = "";
 
 function showNotice(target, message, type = "") {
   target.innerHTML = "";
@@ -20,21 +24,39 @@ function showNotice(target, message, type = "") {
   node.textContent = message;
   target.append(node);
 }
+
 async function request(url, options = {}, protectedRoute = false) {
   const headers = { ...(options.headers || {}) };
   if (options.body) headers["Content-Type"] = "application/json";
   if (protectedRoute) Object.assign(headers, auth());
   const response = await fetch(url, { ...options, headers });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`);
+  if (!response.ok) {
+    const error = new Error(data.detail || `Request failed (${response.status})`);
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
-function setQueueCount() { $("#queue-count").textContent = `${queue.length} queued`; storage.set("tap-trip-queue", queue); }
-function parsePass(text) {
-  const parts = text.trim().split("|");
-  if (parts.length !== 2) throw new Error("Invalid QR pass");
-  return { card_code: parts[0], qr_signature: parts[1] };
+
+function setQueueCount() {
+  $("#queue-count").textContent = `${queue.length} queued`;
+  storage.set("tap-trip-queue", queue);
 }
+
+function parsePass(text) {
+  const value = text.trim();
+  const tokenParts = value.split(".");
+  if (tokenParts.length === 4 && tokenParts[0] === "v1") {
+    return { card_id: tokenParts[1], qr_token: value };
+  }
+  const legacyParts = value.split("|");
+  if (legacyParts.length === 2) {
+    return { card_id: legacyParts[0], card_code: legacyParts[0], qr_signature: legacyParts[1] };
+  }
+  throw new Error("Invalid QR pass");
+}
+
 function playBeep() {
   if (!audioContext || audioContext.state !== "running") return;
   const oscillator = audioContext.createOscillator();
@@ -46,12 +68,19 @@ function playBeep() {
   oscillator.start();
   oscillator.stop(audioContext.currentTime + 0.18);
 }
+
 function recordScan(pass) {
-  const rider = roster.find((item) => item.card_code === pass.card_code);
+  const cardId = pass.card_id || pass.card_code;
+  const card = roster.find((item) => (item.card_id || item.card_code) === cardId);
+  const validToken = card && (
+    pass.qr_token
+      ? card.qr_token === pass.qr_token
+      : card.qr_signature === pass.qr_signature
+  );
   const result = $("#driver-result");
-  if (!rider || rider.qr_signature !== pass.qr_signature) {
+  if (!validToken) {
     result.className = "scan-result bad";
-    result.textContent = "PASS NOT IN DOWNLOADED RIDER LIST";
+    result.textContent = "CARD NOT IN DOWNLOADED ACTIVE-CARD LIST";
     return false;
   }
   const plate = $("#vehicle-select").value;
@@ -62,43 +91,71 @@ function recordScan(pass) {
     return false;
   }
   const now = Date.now();
-  if (now - (lastScans[rider.card_code] || 0) < 30000) return false;
-  const balance = Number(rider.balance);
+  if (now - (lastScans[cardId] || 0) < 30000) return false;
+  const balance = Number(card.balance);
   const fare = Number(vehicle.flat_fare);
   if (balance < fare) {
     result.className = "scan-result bad";
-    result.textContent = `${rider.full_name} · INSUFFICIENT LOAD · Bal ${money(balance)}`;
+    result.textContent = `${card.full_name} · INSUFFICIENT LOAD · Bal ${money(balance)}`;
     return false;
   }
-  lastScans[rider.card_code] = now;
+  lastScans[cardId] = now;
   storage.set("tap-last-scans", lastScans);
-  rider.balance = (balance - fare).toFixed(2);
-  queue.push({
+  card.balance = (balance - fare).toFixed(2);
+  const trip = {
     trip_uuid: crypto.randomUUID(),
-    card_code: rider.card_code,
-    qr_signature: rider.qr_signature,
     vehicle_plate: vehicle.plate_number,
     scanned_at: new Date().toISOString()
-  });
+  };
+  if (pass.qr_token) {
+    trip.qr_token = pass.qr_token;
+  } else {
+    trip.card_code = cardId;
+    trip.qr_signature = pass.qr_signature;
+  }
+  queue.push(trip);
   storage.set("tap-roster", roster);
   setQueueCount();
   result.className = "scan-result good";
-  result.textContent = `${rider.full_name} · -${money(fare)} · Bal ${money(rider.balance)}`;
+  result.textContent = `${card.full_name} · -${money(fare)} · Bal ${money(card.balance)}`;
   playBeep();
   if (navigator.vibrate) navigator.vibrate(100);
   return true;
 }
-function renderPass(rider, target) {
-  target.innerHTML = `<article class="pass-card"><img alt="QR pass for ${escapeHtml(rider.full_name)}" src="/api/rider/${encodeURIComponent(rider.card_code)}/qr"><div><strong>${escapeHtml(rider.full_name)}</strong><p>${escapeHtml(rider.card_code)}</p><p>Balance: <b>${money(rider.balance)}</b></p><button class="button" onclick="window.print()">Print pass</button></div></article>`;
-}
+
 function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 }
+
+function renderIssuedCard(card, target, includeClaimCode = false) {
+  const claimCode = includeClaimCode
+    ? `<div class="claim-code"><strong>Separate claim code: ${escapeHtml(card.claim_code)}</strong><p>Give this one-time code to the rider separately from the QR card.</p></div>`
+    : "";
+  target.innerHTML = `<article class="pass-card"><img alt="QR pass for card ${escapeHtml(card.card_id)}" src="/api/cards/${encodeURIComponent(card.card_id)}/qr"><div><strong>${escapeHtml(card.card_id)}</strong><p>Balance: <b>${money(card.balance)}</b></p><button class="button" type="button" data-print-card>Print QR card</button>${claimCode}</div></article>`;
+}
+
+function printCard(card) {
+  card.classList.add("print-target");
+  document.body.classList.add("printing-card");
+  window.addEventListener("afterprint", () => {
+    card.classList.remove("print-target");
+    document.body.classList.remove("printing-card");
+  }, { once: true });
+  window.print();
+}
+
+function setStaffAccess(enabled) {
+  $("#staff-tools").hidden = !enabled;
+  $("#staff-nav").hidden = !enabled;
+  $("#staff-access").hidden = enabled;
+}
+
 async function loadVehicles() {
   vehicles = await request("/api/vehicles", {}, true);
   storage.set("tap-vehicles", vehicles);
   renderVehicleOptions();
 }
+
 function renderVehicleOptions() {
   const select = $("#vehicle-select");
   const current = select.value;
@@ -111,79 +168,334 @@ function renderVehicleOptions() {
   });
   if (vehicles.some((vehicle) => vehicle.plate_number === current)) select.value = current;
 }
+
 async function loadAdmin() {
   const summary = await request("/api/admin/summary", {}, true);
   $("#stat-topups").textContent = money(summary.topups_today);
   $("#stat-fares").textContent = money(summary.fares_today);
   $("#stat-rides").textContent = summary.rides_today;
-  $("#stat-riders").textContent = summary.active_riders;
+  $("#stat-cards").textContent = summary.active_cards;
   $("#vehicle-earnings").innerHTML = table(["Plate", "Route", "Rides", "Fares"], summary.earnings_per_vehicle.map((row) => [row.plate_number, row.route_name, row.rides, money(row.fares)]));
-  $("#recent-trips").innerHTML = table(["Rider", "Card", "Vehicle", "Fare", "Scanned"], summary.recent_trips.map((row) => [row.full_name, row.card_code, row.vehicle_plate, money(row.fare), new Date(row.scanned_at).toLocaleString()]));
+  $("#recent-trips").innerHTML = table(["Rider", "Card", "Vehicle", "Fare", "Scanned"], summary.recent_trips.map((row) => [row.full_name, row.card_id, row.vehicle_plate, money(row.fare), new Date(row.scanned_at).toLocaleString()]));
 }
+
 function table(headers, rows) {
   if (!rows.length) return '<p class="muted">No records yet.</p>';
   return `<table><thead><tr>${headers.map((value) => `<th>${escapeHtml(value)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(value)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }
 
-$("#save-key").addEventListener("click", async () => {
-  const button = $("#save-key");
-  const status = $("#operator-status");
-  const key = $("#operator-key").value.trim();
-  if (!key) {
+async function restoreStaffAccess() {
+  const key = sessionStorage.getItem("operatorKey");
+  if (!key) return;
+  $("#staff-key").value = key;
+  try {
+    await loadVehicles();
+    await loadAdmin();
+    setStaffAccess(true);
+  } catch (error) {
+    sessionStorage.removeItem("operatorKey");
+    const status = $("#operator-status");
     status.hidden = false;
     status.className = "notice error";
-    status.textContent = "Enter your operator API key first.";
+    status.textContent = `Could not restore staff access: ${error.message}`;
+  }
+}
+
+function renderRiderCards(cards) {
+  const target = $("#rider-cards");
+  if (!cards.length) {
+    target.innerHTML = '<p class="muted">You do not have a linked card yet. Use the claim form above.</p>';
     return;
   }
-  button.disabled = true;
-  status.hidden = false;
-  status.className = "notice";
-  status.textContent = "Checking operator key…";
+  target.innerHTML = cards.map((card) => {
+    const qr = card.status === "active"
+      ? `<img alt="QR pass for card ${escapeHtml(card.card_id)}" src="/api/cards/${encodeURIComponent(card.card_id)}/qr">`
+      : `<div class="card-state">${escapeHtml(card.status)}</div>`;
+    const activity = card.recent_activity.length
+      ? `<ul>${card.recent_activity.map((entry) => `<li><span>${escapeHtml(entry.kind)} · ${escapeHtml(entry.note || "")}</span><b>${Number(entry.amount) > 0 ? "+" : ""}${money(entry.amount)}</b></li>`).join("")}</ul>`
+      : '<p class="muted">No activity yet.</p>';
+    const printAction = card.status === "active"
+      ? `<button class="button secondary" type="button" data-card-action="print" data-card-id="${escapeHtml(card.card_id)}">Print QR card</button>`
+      : "";
+    const cardActions = card.status === "replaced"
+      ? ""
+      : `${printAction}<button class="button secondary" type="button" data-card-action="freeze" data-card-id="${escapeHtml(card.card_id)}">${card.status === "frozen" ? "Unfreeze" : "Freeze"} card</button><button class="button secondary" type="button" data-card-action="reissue" data-card-id="${escapeHtml(card.card_id)}">Reissue card</button>`;
+    return `<article class="rider-card">${qr}<div class="rider-card-info"><h3>${escapeHtml(card.card_id)}</h3><span class="pill">${escapeHtml(card.status)}</span><p>Balance: <strong>${money(card.balance)}</strong></p><div class="card-actions">${cardActions}</div><h4>Recent activity</h4>${activity}</div></article>`;
+  }).join("");
+}
+
+async function refreshRiderAccount() {
+  const data = await request("/api/cards/mine");
+  $("#rider-auth").hidden = true;
+  $("#rider-account").hidden = false;
+  $("#rider-account-name").textContent = `${data.user.full_name} · ${data.user.email}`;
+  renderRiderCards(data.cards);
+  return data;
+}
+
+async function restoreRiderAccount() {
+  try {
+    const session = await request("/api/auth/session");
+    if (!session.authenticated) return;
+    await refreshRiderAccount();
+  } catch (error) {
+    showNotice($("#rider-auth-status"), error.message, "error");
+  }
+}
+
+async function restoreStaffOnLogin(key, status, button) {
   sessionStorage.setItem("operatorKey", key);
   try {
     await loadVehicles();
+    await loadAdmin();
+    setStaffAccess(true);
     status.className = "notice success";
-    status.textContent = "Operator key verified. Cashier, driver, and operator tools are ready.";
+    status.textContent = "Staff access verified.";
     $("#offline-info").textContent = "Operator access ready.";
   } catch (error) {
+    sessionStorage.removeItem("operatorKey");
     status.className = "notice error";
     status.textContent = `Could not verify key: ${error.message}`;
   } finally {
     button.disabled = false;
   }
+}
+
+$("#staff-login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const status = $("#operator-status");
+  const button = $("#staff-sign-in");
+  const key = $("#staff-key").value.trim();
+  if (!key) {
+    status.hidden = false;
+    status.className = "notice error";
+    status.textContent = "Enter the staff API key first.";
+    return;
+  }
+  button.disabled = true;
+  status.hidden = false;
+  status.className = "notice";
+  status.textContent = "Verifying staff key…";
+  await restoreStaffOnLogin(key, status, button);
 });
-$("#operator-key").value = sessionStorage.getItem("operatorKey") || "";
-$("#register-form").addEventListener("submit", async (event) => {
+
+$("#staff-sign-out").addEventListener("click", async () => {
+  try {
+    if (scanner && scannerRunning) await scanner.stop();
+  } catch (error) {
+    showNotice($("#operator-status"), `Could not stop the camera: ${error.message}`, "error");
+    return;
+  }
+  scannerRunning = false;
+  $("#start-camera").hidden = false;
+  $("#stop-camera").hidden = true;
+  sessionStorage.removeItem("operatorKey");
+  $("#staff-key").value = "";
+  $("#operator-status").hidden = true;
+  setStaffAccess(false);
+  window.location.hash = "rider-portal";
+});
+
+$("#rider-register-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const formElement = event.currentTarget;
-  const form = Object.fromEntries(new FormData(formElement));
+  const payload = Object.fromEntries(new FormData(formElement));
   try {
-    const rider = await request("/api/cashier/register", { method: "POST", body: JSON.stringify({ ...form, initial_load: form.initial_load || "0" }) }, true);
-    renderPass(rider, $("#cashier-result"));
+    await request("/api/auth/register", { method: "POST", body: JSON.stringify(payload) });
     formElement.reset();
-  } catch (error) { showNotice($("#cashier-result"), error.message, "error"); }
+    await refreshRiderAccount();
+    showNotice($("#rider-auth-status"), "Account created. You can now claim your card.");
+  } catch (error) {
+    showNotice($("#rider-auth-status"), error.message, "error");
+  }
 });
+
+$("#rider-login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const formElement = event.currentTarget;
+  const payload = Object.fromEntries(new FormData(formElement));
+  try {
+    await request("/api/auth/login", { method: "POST", body: JSON.stringify(payload) });
+    formElement.reset();
+    await refreshRiderAccount();
+    showNotice($("#rider-auth-status"), "Signed in.");
+  } catch (error) {
+    showNotice($("#rider-auth-status"), error.message, "error");
+  }
+});
+
+$("#rider-sign-out").addEventListener("click", async () => {
+  try {
+    if (claimScanner && claimScannerRunning) await claimScanner.stop();
+    claimScannerRunning = false;
+    $("#claim-reader").hidden = true;
+    $("#start-claim-camera").hidden = false;
+    $("#stop-claim-camera").hidden = true;
+    await request("/api/auth/logout", { method: "POST" });
+    $("#rider-account").hidden = true;
+    $("#rider-auth").hidden = false;
+    $("#rider-cards").innerHTML = "";
+    showNotice($("#rider-auth-status"), "Signed out.");
+  } catch (error) {
+    showNotice($("#rider-auth-status"), `Could not sign out: ${error.message}`, "error");
+  }
+});
+
+$("#claim-card-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const formElement = event.currentTarget;
+  const payload = Object.fromEntries(new FormData(formElement));
+  try {
+    await request("/api/cards/claim", { method: "POST", body: JSON.stringify(payload) });
+    formElement.reset();
+    await refreshRiderAccount();
+    showNotice($("#rider-auth-status"), "Card linked to your account.");
+  } catch (error) {
+    showNotice($("#rider-auth-status"), error.message, "error");
+  }
+});
+
+$("#start-claim-camera").addEventListener("click", async () => {
+  if (!window.Html5Qrcode) {
+    showNotice($("#rider-auth-status"), "QR scanner library did not load. Enter the QR token manually.", "error");
+    return;
+  }
+  if (!claimScanner) claimScanner = new Html5Qrcode("claim-reader");
+  $("#claim-reader").hidden = false;
+  try {
+    await claimScanner.start({ facingMode: "environment" }, { fps: 12, qrbox: { width: 220, height: 220 } }, async (text) => {
+      if (!claimScannerRunning) return;
+      try {
+        const pass = parsePass(text);
+        if (!pass.qr_token) throw new Error("Ask the operator to print the updated QR for this card.");
+        $("#claim-card-form [name=qr_token]").value = pass.qr_token;
+        await claimScanner.stop();
+        claimScannerRunning = false;
+        $("#claim-reader").hidden = true;
+        $("#start-claim-camera").hidden = false;
+        $("#stop-claim-camera").hidden = true;
+        showNotice($("#rider-auth-status"), "Card QR scanned. Enter the separate claim code to continue.");
+      } catch (error) {
+        showNotice($("#rider-auth-status"), error.message, "error");
+      }
+    }, () => {});
+    claimScannerRunning = true;
+    $("#start-claim-camera").hidden = true;
+    $("#stop-claim-camera").hidden = false;
+  } catch (error) {
+    $("#claim-reader").hidden = true;
+    showNotice($("#rider-auth-status"), `Camera unavailable: ${error.message}`, "error");
+  }
+});
+
+$("#stop-claim-camera").addEventListener("click", async () => {
+  if (claimScanner && claimScannerRunning) await claimScanner.stop();
+  claimScannerRunning = false;
+  $("#claim-reader").hidden = true;
+  $("#start-claim-camera").hidden = false;
+  $("#stop-claim-camera").hidden = true;
+});
+
+$("#rider-cards").addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-card-action]");
+  if (!button) return;
+  const action = button.dataset.cardAction;
+  const cardId = button.dataset.cardId;
+  if (action === "print") {
+    printCard(button.closest(".rider-card"));
+    return;
+  }
+  if (action === "reissue" && !window.confirm("Reissue this card and move its full balance to the replacement? The old QR will stop working.")) return;
+  button.disabled = true;
+  try {
+    const response = await request(`/api/cards/${encodeURIComponent(cardId)}/${action}`, { method: "POST" });
+    await refreshRiderAccount();
+    if (action === "reissue") {
+      showNotice($("#rider-auth-status"), `Replacement card ${response.card_id} created. Print its new QR.`);
+    } else {
+      showNotice($("#rider-auth-status"), `Card is now ${response.status}.`);
+    }
+  } catch (error) {
+    button.disabled = false;
+    showNotice($("#rider-auth-status"), error.message, "error");
+  }
+});
+
+$("#cashier-result").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-print-card]");
+  if (button) printCard(button.closest(".pass-card"));
+});
+
+$("#issue-card-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = event.currentTarget.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    const card = await request("/api/operator/cards", { method: "POST" }, true);
+    renderIssuedCard(card, $("#cashier-result"), true);
+    await loadAdmin();
+  } catch (error) {
+    showNotice($("#cashier-result"), error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#reset-claim-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const cardId = new FormData(event.currentTarget).get("card_id").trim();
+  try {
+    const result = await request(`/api/operator/cards/${encodeURIComponent(cardId)}/claim-code`, { method: "POST" }, true);
+    renderIssuedCard(result, $("#cashier-result"), true);
+    event.currentTarget.reset();
+  } catch (error) {
+    showNotice($("#cashier-result"), error.message, "error");
+  }
+});
+
 $("#topup-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const formElement = event.currentTarget;
-  const form = Object.fromEntries(new FormData(formElement));
+  const payload = Object.fromEntries(new FormData(formElement));
+  const fingerprint = JSON.stringify(payload);
+  if (fingerprint !== topupFingerprint) {
+    topupFingerprint = fingerprint;
+    topupIdempotencyKey = crypto.randomUUID();
+  }
+  payload.idempotency_key = topupIdempotencyKey;
+  const button = formElement.querySelector("button[type=submit]");
+  button.disabled = true;
   try {
-    const rider = await request("/api/cashier/topup", { method: "POST", body: JSON.stringify(form) }, true);
-    renderPass(rider, $("#cashier-result"));
+    const card = await request("/api/cashier/topup", { method: "POST", body: JSON.stringify(payload) }, true);
+    showNotice($("#cashier-result"), `${card.card_id} loaded. Current balance: ${money(card.balance)}.`);
     formElement.reset();
-  } catch (error) { showNotice($("#cashier-result"), error.message, "error"); }
+    topupFingerprint = "";
+    topupIdempotencyKey = "";
+    await loadAdmin();
+  } catch (error) {
+    showNotice($("#cashier-result"), error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
 });
+
 $("#download-roster").addEventListener("click", async () => {
   try {
     if (!$("#vehicle-select").value) throw new Error("Choose a vehicle first.");
     const data = await request("/api/offline-sync/riders", {}, true);
     roster = data.riders;
     storage.set("tap-roster", roster);
-    $("#offline-info").textContent = `Downloaded ${roster.length} riders at ${new Date(data.downloaded_at).toLocaleTimeString()}. Roster is saved on this device.`;
-  } catch (error) { $("#offline-info").textContent = error.message; }
+    $("#offline-info").textContent = `Downloaded ${roster.length} active cards at ${new Date(data.downloaded_at).toLocaleTimeString()}. Roster is saved on this device.`;
+  } catch (error) {
+    $("#offline-info").textContent = error.message;
+  }
 });
+
 $("#sync-trips").addEventListener("click", async () => {
-  if (!queue.length) { $("#offline-info").textContent = "There are no queued trips to sync."; return; }
+  if (!queue.length) {
+    $("#offline-info").textContent = "There are no queued trips to sync.";
+    return;
+  }
   try {
     const batch = queue.slice(0, 500);
     const sentIds = new Set(batch.map((trip) => trip.trip_uuid));
@@ -195,23 +507,38 @@ $("#sync-trips").addEventListener("click", async () => {
     $("#offline-info").textContent = `${accepted} trip(s) accepted or already synced; ${failed.length} rejected. ${failed.map((item) => item.status).join(", ")}`;
     if (failed.length) console.warn("Rejected trip sync results", failed);
     await loadAdmin();
-  } catch (error) { $("#offline-info").textContent = `Sync failed; trips remain queued. ${error.message}`; }
+  } catch (error) {
+    $("#offline-info").textContent = `Sync failed; trips remain queued. ${error.message}`;
+  }
 });
+
 $("#manual-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const code = new FormData(event.currentTarget).get("card_code").trim();
-  const rider = roster.find((item) => item.card_code === code);
-  if (!rider) {
+  const cardId = new FormData(event.currentTarget).get("card_id").trim();
+  const card = roster.find((item) => (item.card_id || item.card_code) === cardId);
+  if (!card) {
     $("#driver-result").className = "scan-result bad";
-    $("#driver-result").textContent = "Card code not in downloaded roster.";
+    $("#driver-result").textContent = "Card ID not in downloaded roster.";
     return;
   }
-  recordScan({ card_code: rider.card_code, qr_signature: rider.qr_signature });
+  recordScan({
+    card_id: cardId,
+    card_code: card.card_code,
+    qr_token: card.qr_token,
+    qr_signature: card.qr_signature
+  });
   event.currentTarget.reset();
 });
+
 $("#start-camera").addEventListener("click", async () => {
-  if (!window.Html5Qrcode) { $("#offline-info").textContent = "QR scanner library did not load. Use manual fallback."; return; }
-  if (!$("#vehicle-select").value) { $("#offline-info").textContent = "Choose a vehicle first."; return; }
+  if (!window.Html5Qrcode) {
+    $("#offline-info").textContent = "QR scanner library did not load. Use manual fallback.";
+    return;
+  }
+  if (!$("#vehicle-select").value) {
+    $("#offline-info").textContent = "Choose a vehicle first.";
+    return;
+  }
   if (window.AudioContext) {
     audioContext = audioContext || new AudioContext();
     audioContext.resume().catch((error) => console.warn("Audio feedback unavailable", error));
@@ -219,7 +546,9 @@ $("#start-camera").addEventListener("click", async () => {
   if (!scanner) scanner = new Html5Qrcode("reader");
   try {
     await scanner.start({ facingMode: "environment" }, { fps: 12, qrbox: { width: 240, height: 240 } }, (text) => {
-      try { recordScan(parsePass(text)); } catch (error) {
+      try {
+        recordScan(parsePass(text));
+      } catch (error) {
         $("#driver-result").className = "scan-result bad";
         $("#driver-result").textContent = error.message;
       }
@@ -227,37 +556,53 @@ $("#start-camera").addEventListener("click", async () => {
     scannerRunning = true;
     $("#start-camera").hidden = true;
     $("#stop-camera").hidden = false;
-  } catch (error) { $("#offline-info").textContent = `Camera unavailable: ${error.message}`; }
+  } catch (error) {
+    $("#offline-info").textContent = `Camera unavailable: ${error.message}`;
+  }
 });
+
 $("#stop-camera").addEventListener("click", async () => {
   if (scanner && scannerRunning) await scanner.stop();
   scannerRunning = false;
   $("#start-camera").hidden = false;
   $("#stop-camera").hidden = true;
 });
+
 $("#refresh-admin").addEventListener("click", async () => {
-  try { await loadAdmin(); await loadVehicles(); } catch (error) { showNotice($("#vehicle-earnings"), error.message, "error"); }
+  try {
+    await loadAdmin();
+    await loadVehicles();
+  } catch (error) {
+    showNotice($("#vehicle-earnings"), error.message, "error");
+  }
 });
+
 $("#vehicle-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const formElement = event.currentTarget;
-  const form = Object.fromEntries(new FormData(formElement));
+  const payload = Object.fromEntries(new FormData(formElement));
   try {
-    await request("/api/admin/vehicles", { method: "POST", body: JSON.stringify(form) }, true);
+    await request("/api/admin/vehicles", { method: "POST", body: JSON.stringify(payload) }, true);
     formElement.reset();
     await loadVehicles();
     await loadAdmin();
-  } catch (error) { showNotice($("#vehicle-earnings"), error.message, "error"); }
+  } catch (error) {
+    showNotice($("#vehicle-earnings"), error.message, "error");
+  }
 });
-$("#rider-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const code = new FormData(event.currentTarget).get("card_code").trim();
-  try { renderPass(await request(`/api/rider/${encodeURIComponent(code)}`), $("#rider-result")); }
-  catch (error) { showNotice($("#rider-result"), error.message, "error"); }
+
+window.addEventListener("online", () => {
+  $("#network-status").textContent = "Online";
+  $("#network-status").classList.remove("offline");
 });
-window.addEventListener("online", () => { $("#network-status").textContent = "Online"; $("#network-status").classList.remove("offline"); });
-window.addEventListener("offline", () => { $("#network-status").textContent = "Offline"; $("#network-status").classList.add("offline"); });
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/static/sw.js").catch((error) => console.warn("Offline shell unavailable", error));
+window.addEventListener("offline", () => {
+  $("#network-status").textContent = "Offline";
+  $("#network-status").classList.add("offline");
+});
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/static/sw.js").catch((error) => console.warn("Offline shell unavailable", error));
+}
 setQueueCount();
 renderVehicleOptions();
-if (navigator.onLine && sessionStorage.getItem("operatorKey")) loadVehicles().catch(() => {});
+restoreStaffAccess();
+restoreRiderAccount();
