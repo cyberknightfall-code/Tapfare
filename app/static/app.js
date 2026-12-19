@@ -238,12 +238,6 @@ function formatCardNumber(value) {
   return /^SC-[0-9A-F]{4}-[0-9A-F]{4}$/.test(id) ? id : String(value == null ? "" : value).trim();
 }
 
-function maskedCardNumber(value) {
-  const id = formatCardNumber(value);
-  const match = id.match(/^(SC)-([0-9A-F]{4})-([0-9A-F]{4})$/);
-  return match ? `${match[1]}-${match[2]} •••• ${match[3]}` : id;
-}
-
 function formatClaimCode(value) {
   const digits = String(value || "").replace(/\D/g, "");
   return /^\d{6}$/.test(digits) ? `${digits.slice(0, 3)} ${digits.slice(3)}` : String(value || "").trim();
@@ -254,7 +248,7 @@ const ICON_BUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const ICON_NFC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="19.5" x2="12.01" y2="19.5"></line></svg>';
 
 function cardFrontMarkup(cardNumber) {
-  return `<div class="tapcard-front"><span class="tapcard-trace" aria-hidden="true"></span><div class="tapcard-face"><div class="tapcard-head"><span class="tapcard-brand">${ICON_BUS}<b>TAP FARE</b></span><span class="tapcard-nfc">${ICON_NFC}</span></div><p class="tapcard-sub">MIFARE DESFire EV3 · 13.56 MHz · AES-128</p><div class="tapcard-foot"><span class="tapcard-id">${escapeHtml(maskedCardNumber(cardNumber))}</span><span class="tapcard-country">PHILIPPINES</span></div></div></div>`;
+  return `<div class="tapcard-front"><span class="tapcard-trace" aria-hidden="true"></span><div class="tapcard-face"><div class="tapcard-head"><span class="tapcard-brand">${ICON_BUS}<b>TAP FARE</b></span><span class="tapcard-nfc">${ICON_NFC}</span></div><p class="tapcard-sub">MIFARE DESFire EV3 · 13.56 MHz · AES-128</p><div class="tapcard-foot"><span class="tapcard-id">${escapeHtml(formatCardNumber(cardNumber))}</span><span class="tapcard-country">PHILIPPINES</span></div></div></div>`;
 }
 
 function cardBackMarkup(cardNumber, claimCode) {
