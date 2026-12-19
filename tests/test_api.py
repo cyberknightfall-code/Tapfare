@@ -1,5 +1,6 @@
+import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -391,6 +392,236 @@ def test_forged_qr_tokens_cannot_charge_cards(client):
     assert load_card(client, card["card_id"], "1.00").status_code == 200
 
 
+def test_toto_sync_sorts_events_and_retries_without_double_charging(client):
+    card = issue_card(client).json()
+    load_card(client, card["card_id"], "100.00")
+    add_vehicle(client)
+    started_at = datetime.now(timezone.utc)
+    tap_on = {
+        "event_id": str(uuid.uuid4()),
+        "token": card["qr_token"],
+        "bus_id": "ABC-1234",
+        "trip_id": "run-2026-12-19",
+        "lat": 14.5995,
+        "lng": 120.9842,
+        "scanned_at": started_at.isoformat(),
+    }
+    tap_off = {
+        "event_id": str(uuid.uuid4()),
+        "token": card["qr_token"],
+        "bus_id": "ABC-1234",
+        "trip_id": "run-2026-12-19",
+        "lat": 14.5547,
+        "lng": 121.0244,
+        "scanned_at": (started_at + timedelta(minutes=2)).isoformat(),
+    }
+
+    response = client.post(
+        "/taps/sync",
+        headers={"X-Operator-Key": KEY},
+        json={"events": [tap_off, tap_on]},
+    )
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert [item["event_id"] for item in results] == [tap_on["event_id"], tap_off["event_id"]]
+    assert results[0]["action"] == "tap_on"
+    assert results[1]["action"] == "tap_off"
+    expected_distance = main.haversine_km(14.5995, 120.9842, 14.5547, 121.0244)
+    expected_fare = main.calculate_toto_fare(expected_distance)
+    assert results[1]["distance_km"] == round(expected_distance, 2)
+    assert results[1]["fare_amount"] == f"{expected_fare:.2f}"
+    assert results[1]["low_balance"] is False
+
+    retry = client.post(
+        "/taps/sync",
+        headers={"X-Operator-Key": KEY},
+        json={"events": [tap_on, tap_off]},
+    )
+    assert [item["status"] for item in retry.json()["results"]] == ["duplicate", "duplicate"]
+    with main._connect() as db:
+        balance = db.execute("SELECT balance_cents FROM cards WHERE id = ?", (card["card_id"],)).fetchone()
+        stored_trip = db.execute("SELECT status, fare_amount FROM trips").fetchone()
+        event_count = db.execute("SELECT COUNT(*) AS count FROM tap_events").fetchone()["count"]
+        fare_count = db.execute(
+            "SELECT COUNT(*) AS count FROM ledger_entries WHERE card_id = ? AND kind = 'fare'",
+            (card["card_id"],),
+        ).fetchone()["count"]
+    assert balance["balance_cents"] == 10000 - int(expected_fare * 100)
+    assert stored_trip["status"] == "closed"
+    assert event_count == 2
+    assert fare_count == 1
+    summary = client.get("/api/admin/summary", headers=HEADERS).json()
+    assert summary["fares_today"] == f"{expected_fare:.2f}"
+    assert summary["rides_today"] == 1
+    assert summary["recent_trips"][0]["vehicle_plate"] == "ABC-1234"
+
+
+def test_toto_fare_cap_allows_low_balance_and_flags_it(client):
+    card = issue_card(client).json()
+    load_card(client, card["card_id"], "10.00")
+    bus_id = "XYZ-999"
+    trip_id = "long-run"
+    started_at = datetime.now(timezone.utc)
+    events = [
+        {
+            "event_id": str(uuid.uuid4()),
+            "token": card["qr_token"],
+            "bus_id": bus_id,
+            "trip_id": trip_id,
+            "lat": 14.5,
+            "lng": 120.9,
+            "scanned_at": started_at.isoformat(),
+        },
+        {
+            "event_id": str(uuid.uuid4()),
+            "token": card["qr_token"],
+            "bus_id": bus_id,
+            "trip_id": trip_id,
+            "lat": 15.5,
+            "lng": 120.9,
+            "scanned_at": (started_at + timedelta(hours=1)).isoformat(),
+        },
+    ]
+    response = client.post("/taps/sync", headers=HEADERS, json=events)
+    assert response.status_code == 200
+    tap_off = response.json()["results"][1]
+    assert tap_off["fare_amount"] == "60.00"
+    assert tap_off["low_balance"] is True
+    assert tap_off["balance"] == "-50.00"
+    with main._connect() as db:
+        balance = db.execute("SELECT balance_cents FROM cards WHERE id = ?", (card["card_id"],)).fetchone()
+    assert balance["balance_cents"] == -5000
+
+
+def test_toto_uses_base_fare_when_gps_is_missing(client):
+    card = issue_card(client).json()
+    load_card(client, card["card_id"], "50.00")
+    started_at = datetime.now(timezone.utc)
+    events = [
+        {
+            "event_id": str(uuid.uuid4()),
+            "token": card["qr_token"],
+            "bus_id": "NO-GPS",
+            "trip_id": "missing-location-run",
+            "lat": None,
+            "lng": None,
+            "scanned_at": started_at.isoformat(),
+        },
+        {
+            "event_id": str(uuid.uuid4()),
+            "token": card["qr_token"],
+            "bus_id": "NO-GPS",
+            "trip_id": "missing-location-run",
+            "lat": None,
+            "lng": None,
+            "scanned_at": (started_at + timedelta(minutes=5)).isoformat(),
+        },
+    ]
+    response = client.post("/taps/sync", headers=HEADERS, json={"events": events})
+    tap_off = response.json()["results"][1]
+    assert tap_off["distance_km"] is None
+    assert tap_off["fare_amount"] == "15.00"
+
+
+def test_close_bus_trip_charges_open_rides_once(client):
+    card = issue_card(client).json()
+    load_card(client, card["card_id"], "100.00")
+    event = {
+        "event_id": str(uuid.uuid4()),
+        "token": card["qr_token"],
+        "bus_id": "ABC-1234",
+        "trip_id": "end-of-shift-run",
+        "lat": None,
+        "lng": None,
+        "scanned_at": datetime.now(timezone.utc).isoformat(),
+    }
+    opened = client.post("/taps/sync", headers=HEADERS, json={"events": [event]})
+    assert opened.json()["results"][0]["action"] == "tap_on"
+    assert client.post("/trips/close", json={"bus_id": "ABC-1234", "trip_id": "end-of-shift-run"}).status_code == 401
+
+    response = client.post(
+        "/trips/close",
+        headers={"X-Operator-Key": KEY},
+        json={"bus_id": "ABC-1234", "trip_id": "end-of-shift-run"},
+    )
+    assert response.status_code == 200
+    assert response.json()["missed_tap_off_count"] == 1
+    assert response.json()["fare_amount"] == "60.00"
+    again = client.post(
+        "/trips/close",
+        headers=HEADERS,
+        json={"bus_id": "ABC-1234", "trip_id": "end-of-shift-run"},
+    )
+    assert again.json()["missed_tap_off_count"] == 0
+    with main._connect() as db:
+        trip = db.execute("SELECT status, fare_amount FROM trips").fetchone()
+        balance = db.execute("SELECT balance_cents FROM cards WHERE id = ?", (card["card_id"],)).fetchone()
+        fares = db.execute(
+            "SELECT COUNT(*) AS count FROM ledger_entries WHERE card_id = ? AND kind = 'fare'",
+            (card["card_id"],),
+        ).fetchone()["count"]
+    assert trip["status"] == "missed_tap_off"
+    assert trip["fare_amount"] == 60
+    assert balance["balance_cents"] == 4000
+    assert fares == 1
+
+
+def test_startup_migrates_legacy_trips_and_allows_toto_negative_balance(tmp_path, monkeypatch):
+    database_path = tmp_path / "legacy-fares.db"
+    connection = sqlite3.connect(database_path)
+    connection.executescript(
+        """
+        CREATE TABLE cards (
+            id TEXT PRIMARY KEY,
+            user_id TEXT REFERENCES rider_accounts(id) ON DELETE SET NULL,
+            claim_code_hash TEXT,
+            claim_attempts INTEGER NOT NULL DEFAULT 0,
+            claimed_at TEXT,
+            status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'frozen', 'replaced')),
+            token_version INTEGER NOT NULL DEFAULT 1,
+            balance_cents BIGINT NOT NULL DEFAULT 0 CHECK (balance_cents >= 0),
+            replaced_by_card_id TEXT REFERENCES cards(id),
+            legacy_qr_signature TEXT,
+            legacy_owner_name TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX cards_user_id_idx ON cards(user_id);
+        CREATE TABLE trips (
+            id TEXT PRIMARY KEY,
+            rider_id TEXT NOT NULL REFERENCES riders(id),
+            vehicle_id TEXT NOT NULL REFERENCES vehicles(id),
+            fare_cents INTEGER NOT NULL,
+            scanned_at TEXT NOT NULL,
+            synced_at TEXT NOT NULL
+        );
+        CREATE INDEX trips_scanned_at_idx ON trips(scanned_at);
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    monkeypatch.setattr(main, "DB_PATH", database_path)
+    monkeypatch.setattr(main, "DATABASE_URL", None)
+    main._init_db()
+
+    with main._connect() as db:
+        legacy_columns = main._table_columns(db, "legacy_trips")
+        toto_columns = main._table_columns(db, "trips")
+        db.execute(
+            "INSERT INTO cards (id, created_at, balance_cents) VALUES (?, ?, ?)",
+            ("BUS-MIGRATED", datetime.now(timezone.utc).isoformat(), -250),
+        )
+        negative_balance = db.execute(
+            "SELECT balance_cents FROM cards WHERE id = ?",
+            ("BUS-MIGRATED",),
+        ).fetchone()["balance_cents"]
+        broken_foreign_keys = db.execute("PRAGMA foreign_key_check").fetchall()
+    assert "rider_id" in legacy_columns
+    assert {"trip_id", "bus_trip_id", "status"}.issubset(toto_columns)
+    assert negative_balance == -250
+    assert broken_foreign_keys == []
+
+
 def test_legacy_card_migration_preserves_balance_and_history(client):
     rider_id = str(uuid.uuid4())
     card_id = "BUS-LEGACY12345678"
@@ -415,7 +646,7 @@ def test_legacy_card_migration_preserves_balance_and_history(client):
             (vehicle_id, "LEG-123", "Legacy route", 1500),
         )
         db.execute(
-            "INSERT INTO trips (id, rider_id, vehicle_id, fare_cents, scanned_at, synced_at) "
+            "INSERT INTO legacy_trips (id, rider_id, vehicle_id, fare_cents, scanned_at, synced_at) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (old_trip_id, rider_id, vehicle_id, 1500, now, now),
         )
@@ -434,6 +665,24 @@ def test_legacy_card_migration_preserves_balance_and_history(client):
     legacy = next(item for item in roster if item["card_id"] == card_id)
     assert legacy["qr_signature"] == signature
     assert legacy["full_name"] == "Legacy Rider"
+    legacy_tap = client.post(
+        "/taps/sync",
+        headers=HEADERS,
+        json={
+            "events": [
+                {
+                    "event_id": str(uuid.uuid4()),
+                    "token": f"{card_id}.{signature}",
+                    "bus_id": "LEG-123",
+                    "trip_id": "legacy-qr-run",
+                    "lat": None,
+                    "lng": None,
+                    "scanned_at": datetime.now(timezone.utc).isoformat(),
+                }
+            ]
+        },
+    )
+    assert legacy_tap.json()["results"][0]["action"] == "tap_on"
     pending_legacy_trip = client.post(
         "/api/offline-sync/trips",
         headers=HEADERS,

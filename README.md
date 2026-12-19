@@ -29,6 +29,8 @@ The root `render.yaml` configures a Render web service and prompts for `DATABASE
 
 The hosted app creates its account, card, session, and ledger tables in PostgreSQL at startup. Existing prototype riders, balances, top-ups, and trips are migrated into the card and ledger tables; old cards need an operator-issued claim code and a newly printed QR before riders can claim them. Local SQLite records are not automatically copied. The free Render service sleeps when idle and may take about a minute to wake; Supabase Free projects pause after a week without activity. Treat this as a pilot until backups, email verification, and per-staff accounts are configured.
 
+For an existing Supabase database, apply [`supabase/migrations/20261220000000_tap_on_tap_off.sql`](./supabase/migrations/20261220000000_tap_on_tap_off.sql) after the app has created its existing `cards` table. It preserves the app's `cards.id` and centavo-based balance schema, renames the prototype `trips` table to `legacy_trips`, and creates the GPS tap-event and passenger-ride tables. The app also applies the same schema during startup. Set optional fare variables on the host to override the defaults: `BASE_FARE_PHP=15.00`, `BASE_DISTANCE_KM=5.0`, `PER_KM_RATE_PHP=2.65`, `MAX_ROUTE_FARE_PHP=60.00`, and `MIN_ALLOWED_BALANCE_PHP=-20.00`.
+
 ## Features
 
 - Rider email/password accounts with hashed passwords and hashed, HttpOnly-cookie session tokens.
@@ -38,8 +40,9 @@ The hosted app creates its account, card, session, and ledger tables in PostgreS
 - Account-owned balance and ledger history, card freezing, and atomic reissue with balance transfer.
 - Cashier top-ups capped at ₱5,000 per card, with idempotency keys and append-only ledger entries.
 - Vehicle/route and flat-fare setup.
-- Driver roster download, camera/manual scan, local trip queue, 30-second per-device repeat lock, and batch sync.
-- Server-side HMAC QR verification, server-selected fares, locked atomic balance deductions, and UUID-based idempotency.
+- Driver roster download, GPS tap-on/tap-off camera scanner, 10-second per-card repeat lock, local offline queue, and automatic batch sync.
+- Haversine-based fare calculation, server-side HMAC QR verification, negative-balance support to the configured threshold, and event-ID idempotency.
+- Operator-protected trip closeout that marks outstanding passenger rides as missed tap-offs and applies the maximum route fare atomically.
 - Operator totals, per-vehicle fare summary, and recent trips.
 - Cached app shell and browser-local roster/queue for intermittent connectivity.
 
@@ -53,16 +56,27 @@ The hosted app creates its account, card, session, and ledger tables in PostgreS
 
 The app creates the account/card/session/ledger schema and migrates legacy local tables at startup. Existing prototype cards need an operator to issue a fresh claim code and print the new versioned QR before they can be claimed.
 
+## Tap-on / tap-off
+
+1. Select the vehicle, download the active-card roster while online, and allow GPS access. The selected vehicle ID is the `bus_id`; the current run's `trip_id` is generated and stored on the conductor's device.
+2. Scan a passenger QR once to open that passenger's ride and again to close it. GPS coordinates are attached automatically. A 10-second per-card cooldown prevents a held QR from immediately toggling back.
+3. Tap events queue in local storage and sync on the next scan, when the browser comes online, and every 15 seconds. The server orders them by scan time, validates QR HMACs, and safely ignores retries with an already processed event ID.
+4. End Trip syncs pending taps, closes any passenger rides still open with the maximum fare, and creates a fresh run ID. It cannot complete until the current run's queued taps have synced.
+
+Fares use straight-line Haversine distance between the tap-on and tap-off GPS coordinates, not road-network distance. If either location is unavailable, the base fare applies. Tune the five fare environment variables for the operator's policy before deployment.
+
 ## Important limitations before a live rollout
 
 - SQLite is for a single-instance pilot. Use PostgreSQL and a managed migration strategy before running multiple app instances.
 - Protect the service with HTTPS, rotate the shared operator key, and replace shared-key access with individual cashier/driver accounts and audit controls before public hosting.
-- The browser's cached roster and local trip queue are best-effort offline storage, not tamper-proof device storage. The server validates signatures and balances when trips sync; offline display balances may be stale, and separate offline phones cannot share a duplicate-tap lock.
+- The browser's cached roster, open-ride state, operator key, and local queues are stored in local storage for offline operation; this is not tamper-proof device storage. Protect conductor devices and sign out when they are shared.
+- Keep one conductor device on a run: local tap-on state is not shared between phones, so another device cannot infer which passengers are already onboard.
 - Rider accounts use password authentication without email verification or login rate limiting; add both before a wider public launch.
-- Offline queues and device rosters are best-effort local storage. A freeze takes effect at the server immediately but cannot stop an offline scanner until its next sync; the ₱5,000 balance cap limits this exposure.
+- Offline queues and device rosters are best-effort local storage. A freeze takes effect at the server immediately but cannot stop an offline scanner until its next sync.
 - QR tokens contain only a card ID, token version, and HMAC-SHA256 signature. Keep the claim code separate from the QR; never print them together.
 - Existing prototype cards are migrated with their balances and legacy signatures for pending offline trips. Operators should reissue their claim codes and print new versioned QR cards before riders claim them.
 - Camera access requires HTTPS or `localhost`; the QR-scanner library is loaded from a CDN, so it must have been cached/available before going offline.
+- GPS access requires HTTPS or `localhost` and device permission. Haversine distance may be shorter than the road route, so validate the fare formula with real local trips before live use.
 - The summary's “today” totals use UTC dates.
 
 ## Test

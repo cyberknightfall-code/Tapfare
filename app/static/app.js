@@ -5,7 +5,8 @@ const storage = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
 };
-const auth = () => ({ Authorization: `Bearer ${sessionStorage.getItem("operatorKey") || ""}` });
+const operatorKey = () => localStorage.getItem("operatorKey") || sessionStorage.getItem("operatorKey") || "";
+const auth = () => ({ "X-Operator-Key": operatorKey() });
 const money = (value) => `₱${Number(value).toFixed(2)}`;
 let scanner = null;
 let scannerRunning = false;
@@ -14,8 +15,18 @@ let claimScannerRunning = false;
 let audioContext = null;
 let roster = storage.get("tap-roster", []);
 let queue = storage.get("tap-trip-queue", []);
+let tapQueue = storage.get("tap-event-queue", []);
+let openTapRides = storage.get("tap-open-rides", {});
 let vehicles = storage.get("tap-vehicles", []);
 let lastScans = storage.get("tap-last-scans", {});
+let activeBusId = localStorage.getItem("tap-bus-id") || "";
+let activeBusTripId = localStorage.getItem("tap-active-trip-id") || "";
+let latestGps = null;
+let gpsWatchId = null;
+let tapSyncRunning = false;
+let legacySyncRunning = false;
+let tripTransitioning = false;
+let lastInvalidFeedback = 0;
 let topupFingerprint = "";
 let topupIdempotencyKey = "";
 let inventoryOffset = 0;
@@ -44,8 +55,9 @@ async function request(url, options = {}, protectedRoute = false) {
 }
 
 function setQueueCount() {
-  $("#queue-count").textContent = `${queue.length} queued`;
+  $("#queue-count").textContent = `${queue.length + tapQueue.length} pending sync`;
   storage.set("tap-trip-queue", queue);
+  storage.set("tap-event-queue", tapQueue);
 }
 
 function parsePass(text) {
@@ -56,75 +68,168 @@ function parsePass(text) {
   }
   const legacyParts = value.split("|");
   if (legacyParts.length === 2) {
-    return { card_id: legacyParts[0], card_code: legacyParts[0], qr_signature: legacyParts[1] };
+    return {
+      card_id: legacyParts[0],
+      card_code: legacyParts[0],
+      qr_signature: legacyParts[1]
+    };
   }
   throw new Error("Invalid QR pass");
 }
 
-function playBeep() {
+function playTones(frequencies) {
   if (!audioContext || audioContext.state !== "running") return;
-  const oscillator = audioContext.createOscillator();
-  const gain = audioContext.createGain();
-  oscillator.frequency.value = 880;
-  gain.gain.value = 0.12;
-  oscillator.connect(gain);
-  gain.connect(audioContext.destination);
-  oscillator.start();
-  oscillator.stop(audioContext.currentTime + 0.18);
+  frequencies.forEach((frequency, index) => {
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    const startAt = audioContext.currentTime + index * 0.16;
+    oscillator.frequency.value = frequency;
+    gain.gain.value = 0.12;
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+    oscillator.start(startAt);
+    oscillator.stop(startAt + 0.12);
+  });
+}
+
+function showScanFeedback(type, message) {
+  const result = $("#driver-result");
+  result.className = `scan-result ${type}`;
+  result.textContent = message;
+}
+
+function invalidateScan(message) {
+  showScanFeedback("tap-invalid", message);
+  const now = Date.now();
+  if (now - lastInvalidFeedback > 800) {
+    playTones([220]);
+    if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+    lastInvalidFeedback = now;
+  }
+}
+
+function rideKey(busId, tripId, cardId) {
+  return `${busId}|${tripId}|${cardId}`;
+}
+
+function updateLocalRide(event, isOpen) {
+  const key = rideKey(event.bus_id, event.trip_id, event.card_id);
+  if (isOpen) openTapRides[key] = true;
+  else delete openTapRides[key];
+  storage.set("tap-open-rides", openTapRides);
+}
+
+function updateActiveTripLabel() {
+  $("#active-trip-label").textContent = activeBusId && activeBusTripId
+    ? `Bus ${activeBusId} · trip ${activeBusTripId.slice(0, 8)}`
+    : "Select a bus to start a trip.";
+  $("#end-trip").disabled = !activeBusId || tripTransitioning;
 }
 
 function recordScan(pass) {
+  if (tripTransitioning) return false;
   const cardId = pass.card_id || pass.card_code;
   const card = roster.find((item) => (item.card_id || item.card_code) === cardId);
   const validToken = card && (
     pass.qr_token
-      ? card.qr_token === pass.qr_token
+      ? card.qr_token === pass.qr_token || card.qr_signature === pass.qr_signature
       : card.qr_signature === pass.qr_signature
   );
-  const result = $("#driver-result");
   if (!validToken) {
-    result.className = "scan-result bad";
-    result.textContent = "CARD NOT IN DOWNLOADED ACTIVE-CARD LIST";
+    invalidateScan("INVALID QR · card is not in the downloaded active-card list.");
     return false;
   }
-  const plate = $("#vehicle-select").value;
-  const vehicle = vehicles.find((item) => item.plate_number === plate);
-  if (!plate || !vehicle) {
-    result.className = "scan-result bad";
-    result.textContent = "Select a vehicle before scanning.";
+  if (!activeBusId || !activeBusTripId) {
+    invalidateScan("Select a bus before scanning.");
     return false;
   }
   const now = Date.now();
-  if (now - (lastScans[cardId] || 0) < 30000) return false;
-  const balance = Number(card.balance);
-  const fare = Number(vehicle.flat_fare);
-  if (balance < fare) {
-    result.className = "scan-result bad";
-    result.textContent = `${card.full_name} · INSUFFICIENT LOAD · Bal ${money(balance)}`;
+  if (now - (lastScans[cardId] || 0) < 10000) {
+    showScanFeedback("tap-invalid", "Please wait 10 seconds before scanning this card again.");
     return false;
   }
   lastScans[cardId] = now;
   storage.set("tap-last-scans", lastScans);
-  card.balance = (balance - fare).toFixed(2);
-  const trip = {
-    trip_uuid: crypto.randomUUID(),
-    vehicle_plate: vehicle.plate_number,
+  const event = {
+    event_id: crypto.randomUUID(),
+    card_id: cardId,
+    token: pass.qr_token || `${cardId}.${pass.qr_signature}`,
+    bus_id: activeBusId,
+    trip_id: activeBusTripId,
+    lat: latestGps ? latestGps.lat : null,
+    lng: latestGps ? latestGps.lng : null,
     scanned_at: new Date().toISOString()
   };
-  if (pass.qr_token) {
-    trip.qr_token = pass.qr_token;
-  } else {
-    trip.card_code = cardId;
-    trip.qr_signature = pass.qr_signature;
-  }
-  queue.push(trip);
-  storage.set("tap-roster", roster);
+  const isTapOn = !openTapRides[rideKey(activeBusId, activeBusTripId, cardId)];
+  event.previous_open = !isTapOn;
+  event.client_action = isTapOn ? "tap_on" : "tap_off";
+  updateLocalRide(event, isTapOn);
+  tapQueue.push(event);
   setQueueCount();
-  result.className = "scan-result good";
-  result.textContent = `${card.full_name} · -${money(fare)} · Bal ${money(card.balance)}`;
-  playBeep();
-  if (navigator.vibrate) navigator.vibrate(100);
+  showScanFeedback(
+    isTapOn ? "tap-on" : "tap-off",
+    `${isTapOn ? "TAP ON" : "TAP OFF"} · ${card.full_name} · ${latestGps ? "GPS attached" : "GPS unavailable; base fare will apply"} · syncing…`
+  );
+  playTones(isTapOn ? [880] : [660, 990]);
+  if (navigator.vibrate) navigator.vibrate(isTapOn ? 70 : [70, 60, 70]);
+  void flushTapEvents();
   return true;
+}
+
+async function flushTapEvents() {
+  if (!tapQueue.length) return true;
+  if (tapSyncRunning || !navigator.onLine || !operatorKey()) return false;
+  tapSyncRunning = true;
+  try {
+    const batch = tapQueue.slice(0, 500);
+    const events = batch.map(({ client_action, card_id, previous_open, ...event }) => event);
+    const response = await request("/taps/sync", {
+      method: "POST",
+      body: JSON.stringify({ events })
+    }, true);
+    const originalById = new Map(batch.map((event) => [event.event_id, event]));
+    const resolved = new Set();
+    const resultingStates = new Map();
+    for (const result of response.results) {
+      const event = originalById.get(result.event_id);
+      if (!event) continue;
+      const key = rideKey(event.bus_id, event.trip_id, event.card_id);
+      if (!resultingStates.has(key)) resultingStates.set(key, event.previous_open);
+      if (["accepted", "duplicate", "invalid_pass", "inactive_card", "event_id_conflict"].includes(result.status)) {
+        resolved.add(result.event_id);
+      }
+      if (result.status === "accepted" && result.action) {
+        resultingStates.set(key, result.action === "tap_on");
+      } else if (result.status === "duplicate") {
+        resultingStates.set(key, event.client_action === "tap_on");
+      }
+      if (result.status === "accepted" && result.action === "tap_off") {
+        const warning = result.low_balance ? " · LOW BALANCE / CARD BLOCKED" : "";
+        showScanFeedback(
+          "tap-off",
+          `TAP OFF · fare ${money(result.fare_amount)} · balance ${money(result.balance)}${warning}`
+        );
+      } else if (["invalid_pass", "inactive_card", "event_id_conflict"].includes(result.status)) {
+        invalidateScan(`Tap not accepted: ${result.status.replaceAll("_", " ")}.`);
+      }
+    }
+    resultingStates.forEach((isOpen, key) => {
+      if (isOpen) openTapRides[key] = true;
+      else delete openTapRides[key];
+    });
+    storage.set("tap-open-rides", openTapRides);
+    tapQueue = tapQueue.filter((event) => !resolved.has(event.event_id));
+    setQueueCount();
+    $("#offline-info").textContent = tapQueue.length
+      ? `${tapQueue.length} tap event(s) still waiting to sync.`
+      : "Tap events are synced.";
+    return tapQueue.length === 0;
+  } catch (error) {
+    $("#offline-info").textContent = `Tap sync pending; events remain saved on this device. ${error.message}`;
+    return false;
+  } finally {
+    tapSyncRunning = false;
+  }
 }
 
 function escapeHtml(text) {
@@ -173,7 +278,10 @@ function setStaffAccess(enabled) {
   $("#staff-tools").hidden = !visible;
   $("#staff-nav").hidden = true;
   $("#staff-access").hidden = !staffPortal || enabled;
-  if (visible) showStaffSection(window.location.hash.slice(1) || "admin");
+  if (visible) {
+    showStaffSection(window.location.hash.slice(1) || "admin");
+    startGpsTracking();
+  }
 }
 
 function showStaffSection(sectionId) {
@@ -208,15 +316,100 @@ async function loadVehicles() {
 
 function renderVehicleOptions() {
   const select = $("#vehicle-select");
-  const current = select.value;
+  const current = localStorage.getItem("tap-bus-id") || select.value;
   select.innerHTML = '<option value="">Choose a vehicle</option>';
   vehicles.forEach((vehicle) => {
     const option = document.createElement("option");
     option.value = vehicle.plate_number;
-    option.textContent = `${vehicle.plate_number} · ${vehicle.route_name} · ${money(vehicle.flat_fare)}`;
+    option.textContent = `${vehicle.plate_number} · ${vehicle.route_name}`;
     select.append(option);
   });
-  if (vehicles.some((vehicle) => vehicle.plate_number === current)) select.value = current;
+  if (vehicles.some((vehicle) => vehicle.plate_number === current)) {
+    select.value = current;
+    activeBusId = current;
+    localStorage.setItem("tap-bus-id", current);
+    if (!activeBusTripId) {
+      activeBusTripId = crypto.randomUUID();
+      localStorage.setItem("tap-active-trip-id", activeBusTripId);
+    }
+  } else if (vehicles.length || !current) {
+    select.value = "";
+    activeBusId = "";
+    localStorage.removeItem("tap-bus-id");
+  } else {
+    select.value = "";
+    activeBusId = current;
+  }
+  if (activeBusId && !activeBusTripId) {
+    activeBusTripId = crypto.randomUUID();
+    localStorage.setItem("tap-active-trip-id", activeBusTripId);
+  }
+  updateActiveTripLabel();
+}
+
+function startGpsTracking() {
+  const status = $("#gps-status");
+  if (!navigator.geolocation) {
+    status.textContent = "GPS is not available in this browser.";
+    return;
+  }
+  if (gpsWatchId !== null) return;
+  status.textContent = "Waiting for GPS location…";
+  gpsWatchId = navigator.geolocation.watchPosition(
+    (position) => {
+      latestGps = { lat: position.coords.latitude, lng: position.coords.longitude };
+      status.textContent = `GPS ready · accuracy ±${Math.round(position.coords.accuracy)} m`;
+    },
+    (error) => {
+      status.textContent = `GPS unavailable: ${error.message}`;
+      latestGps = null;
+    },
+    { enableHighAccuracy: true, maximumAge: 10000 }
+  );
+}
+
+async function finishActiveTrip(nextBusId = activeBusId) {
+  if (tripTransitioning) return;
+  if (!activeBusId) {
+    if (nextBusId) {
+      activeBusId = nextBusId;
+      activeBusTripId = crypto.randomUUID();
+      localStorage.setItem("tap-bus-id", activeBusId);
+      localStorage.setItem("tap-active-trip-id", activeBusTripId);
+      updateActiveTripLabel();
+    }
+    return;
+  }
+  if (!activeBusTripId) throw new Error("The active bus trip is not initialized.");
+  tripTransitioning = true;
+  const endButton = $("#end-trip");
+  endButton.disabled = true;
+  try {
+    await flushTapEvents();
+    if (tapQueue.some((event) => event.bus_id === activeBusId && event.trip_id === activeBusTripId)) {
+      throw new Error("Pending tap events must sync before ending this trip.");
+    }
+    const endedBusId = activeBusId;
+    const endedTripId = activeBusTripId;
+    const result = await request("/trips/close", {
+      method: "POST",
+      body: JSON.stringify({ bus_id: endedBusId, trip_id: endedTripId })
+    }, true);
+    const prefix = `${endedBusId}|${endedTripId}|`;
+    Object.keys(openTapRides).forEach((key) => {
+      if (key.startsWith(prefix)) delete openTapRides[key];
+    });
+    storage.set("tap-open-rides", openTapRides);
+    activeBusId = nextBusId || endedBusId;
+    activeBusTripId = crypto.randomUUID();
+    localStorage.setItem("tap-bus-id", activeBusId);
+    localStorage.setItem("tap-active-trip-id", activeBusTripId);
+    updateActiveTripLabel();
+    $("#offline-info").textContent = `Trip ended. ${result.missed_tap_off_count} missed tap-off(s) charged ${money(result.fare_amount)} each. A new trip is ready.`;
+  } finally {
+    tripTransitioning = false;
+    endButton.disabled = false;
+  }
 }
 
 async function loadAdmin() {
@@ -289,7 +482,7 @@ async function loadCardInventory(offset = inventoryOffset) {
 }
 
 async function restoreStaffAccess() {
-  const key = sessionStorage.getItem("operatorKey");
+  const key = operatorKey();
   if (!key) return;
   $("#staff-key").value = key;
   try {
@@ -302,6 +495,13 @@ async function restoreStaffAccess() {
       showNotice($("#inventory-status"), `Could not load card inventory: ${error.message}`, "error");
     }
   } catch (error) {
+    if (!navigator.onLine && vehicles.length && roster.length) {
+      renderVehicleOptions();
+      setStaffAccess(true);
+      $("#offline-info").textContent = "Offline mode: using the saved bus list and active-card roster. Taps will sync when connection returns.";
+      return;
+    }
+    localStorage.removeItem("operatorKey");
     sessionStorage.removeItem("operatorKey");
     const status = $("#operator-status");
     status.hidden = false;
@@ -369,7 +569,8 @@ async function restoreRiderAccount() {
 }
 
 async function restoreStaffOnLogin(key, status, button) {
-  sessionStorage.setItem("operatorKey", key);
+  localStorage.setItem("operatorKey", key);
+  sessionStorage.removeItem("operatorKey");
   try {
     await loadVehicles();
     await loadAdmin();
@@ -383,7 +584,16 @@ async function restoreStaffOnLogin(key, status, button) {
       showNotice($("#inventory-status"), `Could not load card inventory: ${error.message}`, "error");
     }
   } catch (error) {
-    sessionStorage.removeItem("operatorKey");
+    if (!navigator.onLine && vehicles.length && roster.length) {
+      renderVehicleOptions();
+      setStaffAccess(true);
+      status.className = "notice";
+      status.textContent = "Offline scanning is available using the saved bus list and card roster. The key will be verified when online.";
+      $("#offline-info").textContent = "Offline mode: taps are saved on this device and will sync when connection returns.";
+      button.disabled = false;
+      return;
+    }
+    localStorage.removeItem("operatorKey");
     status.className = "notice error";
     status.textContent = `Could not verify key: ${error.message}`;
   } finally {
@@ -419,6 +629,11 @@ $("#staff-sign-out").addEventListener("click", async () => {
   scannerRunning = false;
   $("#start-camera").hidden = false;
   $("#stop-camera").hidden = true;
+  if (gpsWatchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(gpsWatchId);
+  gpsWatchId = null;
+  latestGps = null;
+  $("#gps-status").textContent = "GPS not started.";
+  localStorage.removeItem("operatorKey");
   sessionStorage.removeItem("operatorKey");
   $("#staff-key").value = "";
   $("#operator-status").hidden = true;
@@ -771,48 +986,73 @@ $("#download-roster").addEventListener("click", async () => {
   }
 });
 
-$("#sync-trips").addEventListener("click", async () => {
-  if (!queue.length) {
-    $("#offline-info").textContent = "There are no queued trips to sync.";
-    return;
-  }
+async function flushLegacyTrips() {
+  if (legacySyncRunning || !queue.length || !navigator.onLine || !operatorKey()) return false;
+  legacySyncRunning = true;
   try {
     const batch = queue.slice(0, 500);
     const sentIds = new Set(batch.map((trip) => trip.trip_uuid));
-    const result = await request("/api/offline-sync/trips", { method: "POST", body: JSON.stringify({ trips: batch }) }, true);
+    const result = await request("/api/offline-sync/trips", {
+      method: "POST",
+      body: JSON.stringify({ trips: batch })
+    }, true);
     queue = queue.filter((trip) => !sentIds.has(trip.trip_uuid));
     setQueueCount();
     const accepted = result.results.filter((item) => ["accepted", "duplicate"].includes(item.status)).length;
     const failed = result.results.filter((item) => !["accepted", "duplicate"].includes(item.status));
-    $("#offline-info").textContent = `${accepted} trip(s) accepted or already synced; ${failed.length} rejected. ${failed.map((item) => item.status).join(", ")}`;
-    if (failed.length) console.warn("Rejected trip sync results", failed);
+    $("#offline-info").textContent = `${accepted} legacy trip(s) accepted or already synced; ${failed.length} rejected.`;
+    if (failed.length) console.warn("Rejected legacy trip sync results", failed);
+    return queue.length === 0;
+  } catch (error) {
+    $("#offline-info").textContent = `Legacy sync failed; trips remain queued. ${error.message}`;
+    return false;
+  } finally {
+    legacySyncRunning = false;
+  }
+}
+
+async function syncAllQueues() {
+  await flushTapEvents();
+  await flushLegacyTrips();
+}
+
+$("#sync-trips").addEventListener("click", async () => {
+  await syncAllQueues();
+  try {
     await loadAdmin();
   } catch (error) {
-    $("#offline-info").textContent = `Sync failed; trips remain queued. ${error.message}`;
+    $("#offline-info").textContent += ` Dashboard refresh failed: ${error.message}`;
   }
 });
 
-$("#manual-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const cardId = new FormData(event.currentTarget).get("card_id").trim();
-  const card = roster.find((item) => (item.card_id || item.card_code) === cardId);
-  if (!card) {
-    $("#driver-result").className = "scan-result bad";
-    $("#driver-result").textContent = "Card ID not in downloaded roster.";
+$("#vehicle-select").addEventListener("change", async (event) => {
+  const nextBusId = event.currentTarget.value;
+  const previousBusId = activeBusId;
+  if (nextBusId === previousBusId) return;
+  if (!nextBusId) {
+    event.currentTarget.value = previousBusId;
     return;
   }
-  recordScan({
-    card_id: cardId,
-    card_code: card.card_code,
-    qr_token: card.qr_token,
-    qr_signature: card.qr_signature
-  });
-  event.currentTarget.reset();
+  try {
+    await finishActiveTrip(nextBusId);
+    event.currentTarget.value = nextBusId;
+  } catch (error) {
+    event.currentTarget.value = previousBusId;
+    $("#offline-info").textContent = `Could not switch buses. ${error.message}`;
+  }
+});
+
+$("#end-trip").addEventListener("click", async () => {
+  try {
+    await finishActiveTrip(activeBusId);
+  } catch (error) {
+    $("#offline-info").textContent = `Trip was not ended. ${error.message}`;
+  }
 });
 
 $("#start-camera").addEventListener("click", async () => {
   if (!window.Html5Qrcode) {
-    $("#offline-info").textContent = "QR scanner library did not load. Use manual fallback.";
+    $("#offline-info").textContent = "QR scanner library did not load. Check the connection and reload.";
     return;
   }
   if (!$("#vehicle-select").value) {
@@ -829,8 +1069,7 @@ $("#start-camera").addEventListener("click", async () => {
       try {
         recordScan(parsePass(text));
       } catch (error) {
-        $("#driver-result").className = "scan-result bad";
-        $("#driver-result").textContent = error.message;
+        invalidateScan(error.message);
       }
     }, () => {});
     scannerRunning = true;
@@ -883,6 +1122,7 @@ if (staffPortal) {
 window.addEventListener("online", () => {
   $("#network-status").textContent = "Online";
   $("#network-status").classList.remove("offline");
+  void syncAllQueues();
 });
 window.addEventListener("offline", () => {
   $("#network-status").textContent = "Offline";
@@ -895,6 +1135,7 @@ if (staffPortal) {
   setQueueCount();
   renderVehicleOptions();
   restoreStaffAccess();
+  window.setInterval(syncAllQueues, 15000);
 } else {
   restoreRiderAccount();
 }

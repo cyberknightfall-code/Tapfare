@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=19">
+  <link rel="stylesheet" href="/static/styles.css?v=20">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
@@ -174,15 +174,18 @@
         <div class="driver-controls">
           <label>Bus / vehicle<select id="vehicle-select"><option value="">Choose a vehicle</option></select></label>
           <button id="download-roster" class="button">Download active-card list</button>
-          <button id="sync-trips" class="button secondary">Sync queued trips</button>
+          <button id="sync-trips" class="button secondary">Sync pending data</button>
         </div>
-        <p id="offline-info" class="muted">Download the rider list while online before starting your route.</p>
+        <div class="driver-trip-controls">
+          <div><p id="active-trip-label" class="muted">Select a bus to start a trip.</p><p id="gps-status" class="muted" role="status">GPS not started.</p></div>
+          <button id="end-trip" class="button end-trip-button" type="button">End Trip</button>
+        </div>
+        <p id="offline-info" class="muted">Download the active-card list while online before starting your route. GPS taps will sync automatically.</p>
         <div class="scanner-layout">
           <div><div id="reader"></div><button id="start-camera" class="button">Start camera</button><button id="stop-camera" class="button secondary" hidden>Stop camera</button></div>
           <div class="form-card">
-            <h3>Manual fallback</h3>
-            <p class="muted">Enter a card ID only when you can verify the printed pass with the downloaded roster. Offline scans are checked against the server during sync.</p>
-            <form id="manual-form"><label>Card ID<input name="card_id" placeholder="BUS-123456" required></label><button class="button" type="submit">Record fare</button></form>
+            <h3>Tap-on / tap-off</h3>
+            <p class="muted">Scan once when boarding and again when leaving. The phone adds its current GPS location automatically; no stop selection is needed.</p>
             <div id="driver-result" class="scan-result" aria-live="assertive">Ready to scan</div>
           </div>
         </div>
@@ -225,6 +228,6 @@
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. Secure camera access requires HTTPS or localhost.</footer>
-  <script src="/static/app.js?v=19"></script>
+  <script src="/static/app.js?v=20"></script>
 </body>
 </html>

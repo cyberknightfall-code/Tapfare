@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import io
+import math
 import os
 import re
 import secrets
@@ -20,7 +21,7 @@ import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from psycopg.rows import dict_row
 
 ROOT = Path(__file__).resolve().parent
@@ -30,6 +31,35 @@ OPERATOR_API_KEY = os.environ.get("OPERATOR_API_KEY", "")
 QR_SECRET = os.environ.get("QR_SECRET", "")
 MAX_CARD_BALANCE_CENTAVOS = 500_000
 RIDER_SESSION_DAYS = 30
+
+
+def _environment_decimal(name: str, default: str) -> Decimal:
+    try:
+        value = Decimal(os.environ.get(name, default))
+    except InvalidOperation as exc:
+        raise RuntimeError(f"{name} must be a valid decimal amount") from exc
+    if not value.is_finite():
+        raise RuntimeError(f"{name} must be a finite decimal amount")
+    return value
+
+
+BASE_FARE_PHP = _environment_decimal("BASE_FARE_PHP", "15.00")
+BASE_DISTANCE_KM = _environment_decimal("BASE_DISTANCE_KM", "5.0")
+PER_KM_RATE_PHP = _environment_decimal("PER_KM_RATE_PHP", "2.65")
+MAX_ROUTE_FARE_PHP = _environment_decimal("MAX_ROUTE_FARE_PHP", "60.00")
+MIN_ALLOWED_BALANCE_PHP = _environment_decimal("MIN_ALLOWED_BALANCE_PHP", "-20.00")
+if (
+    BASE_FARE_PHP < 0
+    or BASE_DISTANCE_KM < 0
+    or PER_KM_RATE_PHP < 0
+    or MAX_ROUTE_FARE_PHP < BASE_FARE_PHP
+    or MIN_ALLOWED_BALANCE_PHP > 0
+    or any(
+        amount != amount.quantize(Decimal("0.01"))
+        for amount in (BASE_FARE_PHP, MAX_ROUTE_FARE_PHP, MIN_ALLOWED_BALANCE_PHP)
+    )
+):
+    raise RuntimeError("TOTO fare environment values are outside their supported range")
 
 
 @asynccontextmanager
@@ -55,6 +85,36 @@ def _money_to_cents(value: Decimal) -> int:
 
 def _cents_to_money(value: int) -> str:
     return f"{Decimal(value) / 100:.2f}"
+
+
+def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    values = (lat1, lng1, lat2, lng2)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("Coordinates must be finite numbers")
+    if not (-90 <= lat1 <= 90 and -90 <= lat2 <= 90):
+        raise ValueError("Latitude must be between -90 and 90 degrees")
+    if not (-180 <= lng1 <= 180 and -180 <= lng2 <= 180):
+        raise ValueError("Longitude must be between -180 and 180 degrees")
+    lat1_rad, lat2_rad = math.radians(lat1), math.radians(lat2)
+    lat_delta = math.radians(lat2 - lat1)
+    lng_delta = math.radians(lng2 - lng1)
+    haversine = (
+        math.sin(lat_delta / 2) ** 2
+        + math.cos(lat1_rad) * math.cos(lat2_rad) * math.sin(lng_delta / 2) ** 2
+    )
+    return 6371.0088 * 2 * math.asin(math.sqrt(min(1.0, haversine)))
+
+
+def calculate_toto_fare(distance_km: float | None) -> Decimal:
+    if distance_km is None:
+        return BASE_FARE_PHP.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if not math.isfinite(distance_km) or distance_km < 0:
+        raise ValueError("Distance must be a finite non-negative number")
+    distance = Decimal(str(distance_km))
+    if distance <= BASE_DISTANCE_KM:
+        return BASE_FARE_PHP.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    fare = BASE_FARE_PHP + (distance - BASE_DISTANCE_KM) * PER_KM_RATE_PHP
+    return min(fare, MAX_ROUTE_FARE_PHP).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def _legacy_signature(card_code: str) -> str:
@@ -152,9 +212,77 @@ def _connect() -> Generator[DatabaseConnection, None, None]:
         db.close()
 
 
+def _table_columns(db: DatabaseConnection, table_name: str) -> set[str]:
+    if db.postgres:
+        rows = db.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = ?",
+            (table_name,),
+        ).fetchall()
+        return {row["column_name"] for row in rows}
+    rows = db.execute(f"PRAGMA table_info({table_name})").fetchall()
+    return {row["name"] for row in rows}
+
+
+def _migrate_legacy_trip_table(db: DatabaseConnection) -> None:
+    columns = _table_columns(db, "trips")
+    if "rider_id" not in columns or "vehicle_id" not in columns:
+        return
+    if _table_columns(db, "legacy_trips"):
+        raise RuntimeError("Both legacy_trips and the old trips table exist; resolve the legacy schema before startup")
+    db.execute("ALTER TABLE trips RENAME TO legacy_trips")
+
+
+def _relax_sqlite_card_balance_check(db: DatabaseConnection) -> None:
+    if db.postgres:
+        return
+    schema = db.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cards'"
+    ).fetchone()
+    if schema is None or not re.search(r"CHECK\s*\(\s*balance_cents\s*>=\s*0\s*\)", schema["sql"], re.IGNORECASE):
+        return
+
+    columns = [row["name"] for row in db.execute("PRAGMA table_info(cards)").fetchall()]
+    replacement_schema = re.sub(
+        r"CREATE TABLE\s+cards\b",
+        "CREATE TABLE cards_balance_migration",
+        schema["sql"],
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    replacement_schema = re.sub(
+        r"\s+CHECK\s*\(\s*balance_cents\s*>=\s*0\s*\)",
+        "",
+        replacement_schema,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+
+    db.execute("PRAGMA foreign_keys = OFF")
+    try:
+        db.execute("BEGIN")
+        db.execute(replacement_schema)
+        column_list = ", ".join(f'"{column}"' for column in columns)
+        db.execute(
+            f"INSERT INTO cards_balance_migration ({column_list}) "
+            f"SELECT {column_list} FROM cards"
+        )
+        db.execute("DROP TABLE cards")
+        db.execute("ALTER TABLE cards_balance_migration RENAME TO cards")
+        db.execute("CREATE INDEX IF NOT EXISTS cards_user_id_idx ON cards(user_id)")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.execute("PRAGMA foreign_keys = ON")
+
+
 def _init_db() -> None:
     timestamp_type = "TIMESTAMPTZ" if DATABASE_URL else "TEXT"
+    trip_uuid_default = " DEFAULT gen_random_uuid()" if DATABASE_URL else ""
     with _connect() as db:
+        _migrate_legacy_trip_table(db)
         db.executescript(
             f"""
             CREATE TABLE IF NOT EXISTS riders (
@@ -180,7 +308,7 @@ def _init_db() -> None:
                 route_name TEXT NOT NULL,
                 flat_fare_cents INTEGER NOT NULL CHECK (flat_fare_cents > 0)
             );
-            CREATE TABLE IF NOT EXISTS trips (
+            CREATE TABLE IF NOT EXISTS legacy_trips (
                 id TEXT PRIMARY KEY,
                 rider_id TEXT NOT NULL REFERENCES riders(id),
                 vehicle_id TEXT NOT NULL REFERENCES vehicles(id),
@@ -188,7 +316,7 @@ def _init_db() -> None:
                 scanned_at TEXT NOT NULL,
                 synced_at TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS trips_scanned_at_idx ON trips(scanned_at);
+            CREATE INDEX IF NOT EXISTS legacy_trips_scanned_at_idx ON legacy_trips(scanned_at);
             CREATE INDEX IF NOT EXISTS topups_created_at_idx ON topups(created_at);
             CREATE TABLE IF NOT EXISTS rider_accounts (
                 id TEXT PRIMARY KEY,
@@ -213,7 +341,7 @@ def _init_db() -> None:
                 status TEXT NOT NULL DEFAULT 'active'
                     CHECK (status IN ('active', 'frozen', 'replaced')),
                 token_version INTEGER NOT NULL DEFAULT 1,
-                balance_cents BIGINT NOT NULL DEFAULT 0 CHECK (balance_cents >= 0),
+                balance_cents BIGINT NOT NULL DEFAULT 0,
                 replaced_by_card_id TEXT REFERENCES cards(id),
                 legacy_qr_signature TEXT,
                 legacy_owner_name TEXT,
@@ -240,8 +368,45 @@ def _init_db() -> None:
                 synced_at {timestamp_type} NOT NULL
             );
             CREATE INDEX IF NOT EXISTS card_trips_scanned_at_idx ON card_trips(scanned_at);
+            CREATE TABLE IF NOT EXISTS tap_events (
+                event_id UUID PRIMARY KEY,
+                card_id TEXT NOT NULL REFERENCES cards(id),
+                bus_id TEXT NOT NULL,
+                trip_id TEXT NOT NULL,
+                lat DOUBLE PRECISION,
+                lng DOUBLE PRECISION,
+                scanned_at {timestamp_type} NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS tap_events_card_scanned_at_idx
+                ON tap_events(card_id, scanned_at);
+            CREATE TABLE IF NOT EXISTS trips (
+                trip_id UUID PRIMARY KEY{trip_uuid_default},
+                card_id TEXT NOT NULL REFERENCES cards(id),
+                bus_id TEXT NOT NULL,
+                bus_trip_id TEXT NOT NULL,
+                tap_on_event_id UUID NOT NULL UNIQUE REFERENCES tap_events(event_id),
+                tap_off_event_id UUID UNIQUE REFERENCES tap_events(event_id),
+                origin_lat DOUBLE PRECISION,
+                origin_lng DOUBLE PRECISION,
+                dest_lat DOUBLE PRECISION,
+                dest_lng DOUBLE PRECISION,
+                distance_km NUMERIC(8, 2),
+                fare_amount NUMERIC(10, 2),
+                status TEXT NOT NULL CHECK (status IN ('open', 'closed', 'missed_tap_off')),
+                started_at {timestamp_type} NOT NULL,
+                ended_at {timestamp_type}
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS trips_one_open_card_run_idx
+                ON trips(card_id, bus_id, bus_trip_id) WHERE status = 'open';
+            CREATE INDEX IF NOT EXISTS trips_open_bus_run_idx
+                ON trips(bus_id, bus_trip_id, status);
+            CREATE INDEX IF NOT EXISTS trips_ended_at_idx ON trips(ended_at);
             """
         )
+        if db.postgres:
+            db.execute("ALTER TABLE cards DROP CONSTRAINT IF EXISTS cards_balance_cents_check")
+        else:
+            _relax_sqlite_card_balance_check(db)
         db.commit()
         _migrate_legacy_cards(db)
 
@@ -293,7 +458,7 @@ def _migrate_legacy_cards(db: DatabaseConnection) -> None:
 
     legacy_trips = db.execute(
         "SELECT t.id, r.card_code, t.vehicle_id, t.fare_cents, t.scanned_at, t.synced_at "
-        "FROM trips t JOIN riders r ON r.id = t.rider_id"
+        "FROM legacy_trips t JOIN riders r ON r.id = t.rider_id"
     ).fetchall()
     for trip in legacy_trips:
         db.execute(
@@ -346,8 +511,19 @@ def _migrate_legacy_cards(db: DatabaseConnection) -> None:
     db.commit()
 
 
-def require_operator_key(authorization: str | None = Header(default=None)) -> None:
-    supplied = authorization.removeprefix("Bearer ").strip() if authorization else ""
+def require_operator_key(
+    authorization: str | None = Header(default=None),
+    x_operator_key: str | None = Header(default=None, alias="X-Operator-Key"),
+) -> None:
+    bearer = authorization.removeprefix("Bearer ").strip() if authorization else ""
+    operator_header = x_operator_key.strip() if x_operator_key else ""
+    if operator_header and bearer and (
+        not operator_header.isascii()
+        or not bearer.isascii()
+        or not hmac.compare_digest(operator_header, bearer)
+    ):
+        raise HTTPException(status_code=401, detail="Valid operator key required")
+    supplied = operator_header or bearer
     if not supplied.isascii() or not OPERATOR_API_KEY.isascii() or not hmac.compare_digest(supplied, OPERATOR_API_KEY):
         raise HTTPException(status_code=401, detail="Valid operator key required")
 
@@ -400,6 +576,55 @@ class OfflineTrip(BaseModel):
 
 class TripBatch(BaseModel):
     trips: list[OfflineTrip] = Field(max_length=500)
+
+
+class TapEvent(BaseModel):
+    event_id: uuid.UUID
+    token: str = Field(min_length=1, max_length=256)
+    bus_id: str = Field(min_length=1, max_length=40)
+    trip_id: str = Field(min_length=1, max_length=64)
+    lat: float | None = None
+    lng: float | None = None
+    scanned_at: datetime
+
+    @model_validator(mode="after")
+    def validate_coordinates(self) -> "TapEvent":
+        if not self.bus_id.strip() or not self.trip_id.strip():
+            raise ValueError("bus_id and trip_id cannot be blank")
+        if (self.lat is None) != (self.lng is None):
+            raise ValueError("Both GPS coordinates must be provided together")
+        if self.lat is not None and self.lng is not None:
+            haversine_km(self.lat, self.lng, self.lat, self.lng)
+        if self.scanned_at.tzinfo is None:
+            raise ValueError("scanned_at must include a timezone")
+        return self
+
+
+class TapBatch(BaseModel):
+    events: list[TapEvent] = Field(min_length=1, max_length=500)
+
+
+class CloseTripRequest(BaseModel):
+    bus_id: str = Field(min_length=1, max_length=40)
+    trip_id: str = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def validate_trip_ids(self) -> "CloseTripRequest":
+        if not self.bus_id.strip() or not self.trip_id.strip():
+            raise ValueError("bus_id and trip_id cannot be blank")
+        return self
+
+
+def _verified_toto_token(token: str) -> tuple[str, int | None] | None:
+    verified = _verify_qr_token(token)
+    if verified is not None:
+        return verified
+    parts = token.strip().split(".")
+    if len(parts) != 2 or not parts[0] or not parts[1].isascii():
+        return None
+    card_id, signature = parts
+    expected = _legacy_signature(card_id)
+    return (card_id, None) if hmac.compare_digest(expected, signature) else None
 
 
 def _new_card_id(db: DatabaseConnection) -> str:
@@ -1114,6 +1339,250 @@ def sync_trips(batch: TripBatch) -> dict[str, object]:
     return {"results": results}
 
 
+@app.post("/taps/sync", dependencies=[Operator])
+def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
+    events = batch.events if isinstance(batch, TapBatch) else batch
+    if not 1 <= len(events) <= 500:
+        raise HTTPException(status_code=422, detail="A sync batch must contain between 1 and 500 events")
+    ordered_events = sorted(events, key=lambda event: event.scanned_at.astimezone(timezone.utc))
+    results: list[dict[str, object]] = []
+    minimum_balance_cents = int(
+        (MIN_ALLOWED_BALANCE_PHP * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    )
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        for event in ordered_events:
+            event_id = str(event.event_id)
+            verified = _verified_toto_token(event.token)
+            if verified is None:
+                results.append({"event_id": event_id, "status": "invalid_pass"})
+                continue
+            card_id, token_version = verified
+            card = db.execute(
+                "SELECT * FROM cards WHERE id = ?" + _lock_clause(db),
+                (card_id,),
+            ).fetchone()
+            if card is None:
+                results.append({"event_id": event_id, "status": "invalid_pass"})
+                continue
+            if token_version is not None and card["token_version"] != token_version:
+                results.append({"event_id": event_id, "status": "invalid_pass"})
+                continue
+            if token_version is None:
+                signature = event.token.strip().split(".", 1)[1]
+                stored_signature = card["legacy_qr_signature"] or ""
+                if (
+                    card["token_version"] != 1
+                    or not stored_signature.isascii()
+                    or not hmac.compare_digest(stored_signature, signature)
+                ):
+                    results.append({"event_id": event_id, "status": "invalid_pass"})
+                    continue
+
+            bus_id = event.bus_id.strip()
+            bus_trip_id = event.trip_id.strip()
+            existing_event = db.execute(
+                "SELECT card_id, bus_id, trip_id FROM tap_events WHERE event_id = ?",
+                (event_id,),
+            ).fetchone()
+            if existing_event is not None:
+                same_event = (
+                    existing_event["card_id"] == card_id
+                    and existing_event["bus_id"] == bus_id
+                    and existing_event["trip_id"] == bus_trip_id
+                )
+                results.append({
+                    "event_id": event_id,
+                    "status": "duplicate" if same_event else "event_id_conflict",
+                })
+                continue
+
+            open_trip = db.execute(
+                "SELECT * FROM trips WHERE card_id = ? AND bus_id = ? "
+                "AND bus_trip_id = ? AND status = 'open' ORDER BY started_at LIMIT 1"
+                + _lock_clause(db),
+                (card_id, bus_id, bus_trip_id),
+            ).fetchone()
+            if card["status"] != "active" and open_trip is None:
+                results.append({"event_id": event_id, "status": "inactive_card"})
+                continue
+
+            inserted_event = db.execute(
+                "INSERT INTO tap_events "
+                "(event_id, card_id, bus_id, trip_id, lat, lng, scanned_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (event_id) DO NOTHING",
+                (
+                    event_id,
+                    card_id,
+                    bus_id,
+                    bus_trip_id,
+                    event.lat,
+                    event.lng,
+                    _db_timestamp(db, event.scanned_at),
+                ),
+            ).rowcount
+            if not inserted_event:
+                existing_event = db.execute(
+                    "SELECT card_id, bus_id, trip_id FROM tap_events WHERE event_id = ?",
+                    (event_id,),
+                ).fetchone()
+                same_event = (
+                    existing_event is not None
+                    and existing_event["card_id"] == card_id
+                    and existing_event["bus_id"] == bus_id
+                    and existing_event["trip_id"] == bus_trip_id
+                )
+                results.append({
+                    "event_id": event_id,
+                    "status": "duplicate" if same_event else "event_id_conflict",
+                })
+                continue
+
+            if open_trip is None:
+                trip_uuid = str(uuid.uuid4())
+                inserted_trip = db.execute(
+                    "INSERT INTO trips "
+                    "(trip_id, card_id, bus_id, bus_trip_id, tap_on_event_id, "
+                    "origin_lat, origin_lng, status, started_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)",
+                    (
+                        trip_uuid,
+                        card_id,
+                        bus_id,
+                        bus_trip_id,
+                        event_id,
+                        event.lat,
+                        event.lng,
+                        _db_timestamp(db, event.scanned_at),
+                    ),
+                ).rowcount
+                if not inserted_trip:
+                    raise HTTPException(status_code=409, detail="Could not open passenger trip")
+                results.append({
+                    "event_id": event_id,
+                    "status": "accepted",
+                    "action": "tap_on",
+                    "balance": _cents_to_money(card["balance_cents"]),
+                    "low_balance": card["balance_cents"] < minimum_balance_cents,
+                })
+                continue
+
+            distance_km = None
+            if (
+                open_trip["origin_lat"] is not None
+                and open_trip["origin_lng"] is not None
+                and event.lat is not None
+                and event.lng is not None
+            ):
+                distance_km = haversine_km(
+                    open_trip["origin_lat"],
+                    open_trip["origin_lng"],
+                    event.lat,
+                    event.lng,
+                )
+            fare_amount = calculate_toto_fare(distance_km)
+            fare_cents = _money_to_cents(fare_amount)
+            new_balance = card["balance_cents"] - fare_cents
+            trip_updated = db.execute(
+                "UPDATE trips SET tap_off_event_id = ?, dest_lat = ?, dest_lng = ?, "
+                "distance_km = ?, fare_amount = ?, status = 'closed', ended_at = ? "
+                "WHERE trip_id = ? AND status = 'open'",
+                (
+                    event_id,
+                    event.lat,
+                    event.lng,
+                    round(distance_km, 2) if distance_km is not None else None,
+                    fare_amount if db.postgres else str(fare_amount),
+                    _db_timestamp(db, event.scanned_at),
+                    open_trip["trip_id"],
+                ),
+            ).rowcount
+            if not trip_updated:
+                raise HTTPException(status_code=409, detail="Passenger trip was closed concurrently")
+            idempotency_key = f"toto-trip:{open_trip['trip_id']}"
+            inserted_ledger = _insert_ledger_entry(
+                db,
+                card_id,
+                -fare_cents,
+                "fare",
+                idempotency_key,
+                f"GPS fare on bus {bus_id}",
+                event.scanned_at,
+            )
+            if not inserted_ledger:
+                raise HTTPException(status_code=409, detail="Fare for this passenger trip was already recorded")
+            db.execute(
+                "UPDATE cards SET balance_cents = balance_cents - ? WHERE id = ?",
+                (fare_cents, card_id),
+            )
+            results.append({
+                "event_id": event_id,
+                "status": "accepted",
+                "action": "tap_off",
+                "distance_km": round(distance_km, 2) if distance_km is not None else None,
+                "fare_amount": _cents_to_money(fare_cents),
+                "balance": _cents_to_money(new_balance),
+                "low_balance": new_balance < minimum_balance_cents or card["status"] != "active",
+            })
+        db.commit()
+    return {"results": results}
+
+
+@app.post("/trips/close", dependencies=[Operator])
+def close_bus_trip(payload: CloseTripRequest) -> dict[str, object]:
+    max_fare_cents = _money_to_cents(MAX_ROUTE_FARE_PHP)
+    now = datetime.now(timezone.utc)
+    closed_count = 0
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        open_trips = db.execute(
+            "SELECT * FROM trips WHERE bus_id = ? AND bus_trip_id = ? AND status = 'open'",
+            (payload.bus_id.strip(), payload.trip_id.strip()),
+        ).fetchall()
+        for trip in open_trips:
+            card = db.execute(
+                "SELECT * FROM cards WHERE id = ?" + _lock_clause(db),
+                (trip["card_id"],),
+            ).fetchone()
+            if card is None:
+                raise HTTPException(status_code=409, detail="Passenger card for open trip no longer exists")
+            changed = db.execute(
+                "UPDATE trips SET status = 'missed_tap_off', fare_amount = ?, ended_at = ? "
+                "WHERE trip_id = ? AND status = 'open'",
+                (
+                    MAX_ROUTE_FARE_PHP if db.postgres else str(MAX_ROUTE_FARE_PHP),
+                    _db_timestamp(db, now),
+                    trip["trip_id"],
+                ),
+            ).rowcount
+            if not changed:
+                continue
+            idempotency_key = f"toto-missed:{trip['trip_id']}"
+            inserted = _insert_ledger_entry(
+                db,
+                trip["card_id"],
+                -max_fare_cents,
+                "fare",
+                idempotency_key,
+                f"Maximum fare for missed tap-off on bus {payload.bus_id.strip()}",
+                now,
+            )
+            if not inserted:
+                raise HTTPException(status_code=409, detail="Missed tap-off fare was already recorded")
+            db.execute(
+                "UPDATE cards SET balance_cents = balance_cents - ? WHERE id = ?",
+                (max_fare_cents, trip["card_id"]),
+            )
+            closed_count += 1
+        db.commit()
+    return {
+        "bus_id": payload.bus_id.strip(),
+        "trip_id": payload.trip_id.strip(),
+        "missed_tap_off_count": closed_count,
+        "fare_amount": _cents_to_money(max_fare_cents),
+    }
+
+
 @app.get("/api/admin/summary", dependencies=[Operator])
 def admin_summary() -> dict[str, object]:
     now = datetime.now(timezone.utc)
@@ -1132,6 +1601,20 @@ def admin_summary() -> dict[str, object]:
             (_db_timestamp(db, today_start), _db_timestamp(db, tomorrow)),
         ).fetchone()
         trip_count, fares = totals["trip_count"], totals["fares"]
+        fare_cents_expression = (
+            "CAST(ROUND(fare_amount * 100) AS BIGINT)"
+            if db.postgres
+            else "CAST(ROUND(fare_amount * 100) AS INTEGER)"
+        )
+        toto_totals = db.execute(
+            "SELECT COUNT(*) AS trip_count, COALESCE(SUM("
+            + fare_cents_expression
+            + "), 0) AS fares FROM trips "
+            "WHERE status IN ('closed', 'missed_tap_off') AND ended_at >= ? AND ended_at < ?",
+            (_db_timestamp(db, today_start), _db_timestamp(db, tomorrow)),
+        ).fetchone()
+        trip_count += toto_totals["trip_count"]
+        fares += toto_totals["fares"]
         card_count = db.execute("SELECT COUNT(*) AS card_count FROM cards WHERE status = 'active'").fetchone()["card_count"]
         earnings = db.execute(
             "SELECT v.plate_number, v.route_name, COUNT(t.id) AS trip_count, "
@@ -1140,14 +1623,63 @@ def admin_summary() -> dict[str, object]:
             "GROUP BY v.id ORDER BY v.plate_number",
             (_db_timestamp(db, today_start), _db_timestamp(db, tomorrow)),
         ).fetchall()
+        toto_earnings = db.execute(
+            "SELECT bus_id, COUNT(*) AS trip_count, COALESCE(SUM("
+            + fare_cents_expression
+            + "), 0) AS fare_cents FROM trips "
+            "WHERE status IN ('closed', 'missed_tap_off') AND ended_at >= ? AND ended_at < ? "
+            "GROUP BY bus_id",
+            (_db_timestamp(db, today_start), _db_timestamp(db, tomorrow)),
+        ).fetchall()
         recent = db.execute(
             "SELECT t.id, COALESCE(a.full_name, c.legacy_owner_name, c.id) AS full_name, c.id AS card_id, "
-            "v.plate_number, t.fare_cents, t.scanned_at "
+            "v.plate_number AS vehicle_plate, t.fare_cents, t.scanned_at "
             "FROM card_trips t JOIN cards c ON c.id = t.card_id "
             "LEFT JOIN rider_accounts a ON a.id = c.user_id "
             "JOIN vehicles v ON v.id = t.vehicle_id "
             "ORDER BY t.synced_at DESC LIMIT 20"
         ).fetchall()
+        toto_recent = db.execute(
+            "SELECT t.trip_id AS id, COALESCE(a.full_name, c.legacy_owner_name, c.id) AS full_name, "
+            "c.id AS card_id, t.bus_id AS vehicle_plate, "
+            + fare_cents_expression
+            + " AS fare_cents, t.ended_at AS scanned_at FROM trips t "
+            "JOIN cards c ON c.id = t.card_id "
+            "LEFT JOIN rider_accounts a ON a.id = c.user_id "
+            "WHERE t.status IN ('closed', 'missed_tap_off') "
+            "ORDER BY t.ended_at DESC LIMIT 20"
+        ).fetchall()
+    earnings_by_bus = {
+        row["plate_number"]: {
+            "plate_number": row["plate_number"],
+            "route_name": row["route_name"],
+            "trip_count": row["trip_count"],
+            "fare_cents": row["fare_cents"],
+        }
+        for row in earnings
+    }
+    for row in toto_earnings:
+        bus = earnings_by_bus.setdefault(
+            row["bus_id"],
+            {
+                "plate_number": row["bus_id"],
+                "route_name": row["bus_id"],
+                "trip_count": 0,
+                "fare_cents": 0,
+            },
+        )
+        bus["trip_count"] += row["trip_count"]
+        bus["fare_cents"] += row["fare_cents"]
+    recent_rows = list(recent) + list(toto_recent)
+
+    def recent_timestamp(row: Any) -> float:
+        value = row["scanned_at"]
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+
+    recent_rows.sort(key=recent_timestamp, reverse=True)
     return {
         "date_utc": today,
         "topups_today": _cents_to_money(topups),
@@ -1161,18 +1693,18 @@ def admin_summary() -> dict[str, object]:
                 "rides": row["trip_count"],
                 "fares": _cents_to_money(row["fare_cents"]),
             }
-            for row in earnings
+            for row in sorted(earnings_by_bus.values(), key=lambda item: item["plate_number"])
         ],
         "recent_trips": [
             {
                 "trip_uuid": row["id"],
                 "full_name": row["full_name"],
                 "card_id": row["card_id"],
-                "vehicle_plate": row["plate_number"],
+                "vehicle_plate": row["vehicle_plate"],
                 "fare": _cents_to_money(row["fare_cents"]),
                 "scanned_at": row["scanned_at"],
             }
-            for row in recent
+            for row in recent_rows[:20]
         ],
     }
 
