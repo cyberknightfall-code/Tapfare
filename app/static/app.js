@@ -9,10 +9,6 @@ const storage = {
 const operatorKey = () => localStorage.getItem("operatorKey") || sessionStorage.getItem("operatorKey") || "";
 const auth = () => ({ "X-Operator-Key": operatorKey() });
 const money = (value) => `₱${Number(value).toFixed(2)}`;
-let scanner = null;
-let scannerRunning = false;
-let claimScanner = null;
-let claimScannerRunning = false;
 let audioContext = null;
 let roster = storage.get("tap-roster", []);
 let baseFare = storage.get("tap-base-fare", "");
@@ -33,7 +29,7 @@ let topupFingerprint = "";
 let topupIdempotencyKey = "";
 let inventoryOffset = 0;
 const INVENTORY_PAGE_SIZE = 20;
-const RIDER_VIEWS = ["home", "qr", "activity", "profile"];
+const RIDER_VIEWS = ["home", "card", "activity", "profile"];
 const RIDER_ACTIVITY_PAGE = 20;
 let activeRiderView = "home";
 let riderAccount = null;
@@ -228,21 +224,8 @@ function setQueueCount() {
   storage.set("tap-event-queue", tapQueue);
 }
 
-function parsePass(text) {
-  const value = text.trim();
-  const tokenParts = value.split(".");
-  if (tokenParts.length === 4 && tokenParts[0] === "v1") {
-    return { card_id: tokenParts[1], qr_token: value };
-  }
-  const legacyParts = value.split("|");
-  if (legacyParts.length === 2) {
-    return {
-      card_id: legacyParts[0],
-      card_code: legacyParts[0],
-      qr_signature: legacyParts[1]
-    };
-  }
-  throw new Error("Invalid QR pass");
+function cleanCardUid(value) {
+  return value.trim().replace(/[\s:.\-]/g, "").toUpperCase();
 }
 
 function playTones(frequencies) {
@@ -304,15 +287,11 @@ function updateActiveTripLabel() {
 
 function recordScan(pass) {
   if (tripTransitioning) return false;
-  const cardId = pass.card_id || pass.card_code;
-  const card = roster.find((item) => (item.card_id || item.card_code) === cardId);
-  const validToken = card && (
-    pass.qr_token
-      ? card.qr_token === pass.qr_token || card.qr_signature === pass.qr_signature
-      : card.qr_signature === pass.qr_signature
-  );
-  if (!validToken) {
-    invalidateScan("INVALID QR · card is not in the downloaded active-card list.");
+  const cardUid = cleanCardUid(pass.card_uid || "");
+  const secureToken = (pass.secure_token || "").trim();
+  const card = roster.find((item) => cleanCardUid(item.card_uid || "") === cardUid);
+  if (!cardUid || !secureToken || !card) {
+    invalidateScan("INVALID CARD · not in the downloaded active-card list.");
     return false;
   }
   if (!activeBusId || !activeBusTripId) {
@@ -320,23 +299,23 @@ function recordScan(pass) {
     return false;
   }
   const now = Date.now();
-  if (now - (lastScans[cardId] || 0) < 10000) {
+  if (now - (lastScans[cardUid] || 0) < 10000) {
     showScanFeedback("tap-invalid", "Please wait 10 seconds before scanning this card again.");
     return false;
   }
-  lastScans[cardId] = now;
+  lastScans[cardUid] = now;
   storage.set("tap-last-scans", lastScans);
   const event = {
     event_id: crypto.randomUUID(),
-    card_id: cardId,
-    token: pass.qr_token || `${cardId}.${pass.qr_signature}`,
+    card_uid: cardUid,
+    secure_token: secureToken,
     bus_id: activeBusId,
     trip_id: activeBusTripId,
     lat: latestGps ? latestGps.lat : null,
     lng: latestGps ? latestGps.lng : null,
     scanned_at: new Date().toISOString()
   };
-  const isTapOn = !openTapRides[rideKey(activeBusId, activeBusTripId, cardId)];
+  const isTapOn = !openTapRides[rideKey(activeBusId, activeBusTripId, cardUid)];
   event.previous_open = !isTapOn;
   event.client_action = isTapOn ? "tap_on" : "tap_off";
   updateLocalRide(event, isTapOn);
@@ -345,7 +324,7 @@ function recordScan(pass) {
   showScanFeedback(
     isTapOn ? "tap-on" : "tap-off",
     isTapOn ? `TAP ON${baseFare ? ` · ${money(baseFare)} Base` : ""}` : "TAP OFF · syncing…",
-    `Card: ${cardId} · Active`,
+    `Card: ${cardUid} · Active`,
     isTapOn ? "Beep · Boarded" : "Beep · Alighting"
   );
   playTones(isTapOn ? [880] : [660, 990]);
@@ -360,7 +339,7 @@ async function flushTapEvents() {
   tapSyncRunning = true;
   try {
     const batch = tapQueue.slice(0, 500);
-    const events = batch.map(({ client_action, card_id, previous_open, ...event }) => event);
+    const events = batch.map(({ client_action, previous_open, ...event }) => event);
     const response = await request("/taps/sync", {
       method: "POST",
       body: JSON.stringify({ events })
@@ -371,7 +350,7 @@ async function flushTapEvents() {
     for (const result of response.results) {
       const event = originalById.get(result.event_id);
       if (!event) continue;
-      const key = rideKey(event.bus_id, event.trip_id, event.card_id);
+      const key = rideKey(event.bus_id, event.trip_id, event.card_uid);
       if (!resultingStates.has(key)) resultingStates.set(key, event.previous_open);
       if (["accepted", "duplicate", "invalid_pass", "inactive_card", "event_id_conflict"].includes(result.status)) {
         resolved.add(result.event_id);
@@ -386,7 +365,7 @@ async function flushTapEvents() {
         showScanFeedback(
           "tap-off",
           `TAP OFF · ${money(result.fare_amount)} fare`,
-          `Card: ${event.card_id} · Balance ${money(result.balance)}${warning}`,
+          `Card: ${event.card_uid} · Balance ${money(result.balance)}${warning}`,
           "Beep · Alighted"
         );
       } else if (["invalid_pass", "inactive_card", "event_id_conflict"].includes(result.status)) {
@@ -417,10 +396,13 @@ function escapeHtml(text) {
 }
 
 function renderIssuedCard(card, target, includeClaimCode = false) {
-  const claimCode = includeClaimCode
-    ? `<div class="claim-code"><span class="claim-code-label">Separate 6-digit claim code</span><b class="claim-code-value">${escapeHtml(card.claim_code)}</b><button class="button secondary" type="button" data-print-claim-slip="${escapeHtml(card.card_id)}" data-claim-code="${escapeHtml(card.claim_code)}">Print claim slip</button><p>Give this one-time code to the rider separately from the QR card.</p></div>`
+  const secureToken = card.secure_token
+    ? `<div class="card-secret"><span class="card-secret-label">Secure token · write to the DESFire card</span><code>${escapeHtml(card.secure_token)}</code></div>`
     : "";
-  target.innerHTML = `<article class="pass-card"><img alt="QR pass for card ${escapeHtml(card.card_id)}" src="/api/cards/${encodeURIComponent(card.card_id)}/qr"><div><strong>${escapeHtml(card.card_id)}</strong><p>Balance: <b>${money(card.balance)}</b></p><button class="button" type="button" data-print-card>Print QR card</button>${claimCode}</div></article>`;
+  const claimCode = includeClaimCode && card.claim_code
+    ? `<div class="claim-code"><span class="claim-code-label">Separate 6-digit claim code</span><b class="claim-code-value">${escapeHtml(card.claim_code)}</b><button class="button secondary" type="button" data-print-claim-slip="${escapeHtml(card.card_id)}" data-claim-code="${escapeHtml(card.claim_code)}">Print claim slip</button><p>Give this one-time code to the rider separately from the card.</p></div>`
+    : "";
+  target.innerHTML = `<article class="pass-card"><div class="pass-card-body"><span class="card-secret-label">Card UID</span><code class="card-uid">${escapeHtml(card.card_id)}</code><p>Balance: <b>${money(card.balance)}</b></p>${secureToken}<button class="button" type="button" data-print-card>Print card details</button>${claimCode}</div></article>`;
   if (includeClaimCode) target.querySelector(".claim-code")?.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
@@ -437,13 +419,13 @@ async function printClaimSlip(cardId, claimCode) {
 }
 
 function renderIssuedCardBatch(cards, target) {
-  const qrCards = cards.map((card) => (
-    `<article class="batch-card qr-batch-card"><img alt="QR pass for card ${escapeHtml(card.card_id)}" src="/api/cards/${encodeURIComponent(card.card_id)}/qr"><div><span>TAP FARE CARD</span><strong>${escapeHtml(card.card_id)}</strong><small>Scan to link this card</small></div></article>`
+  const cardSheets = cards.map((card) => (
+    `<article class="batch-card"><div><span>TAP FARE CARD</span><strong>${escapeHtml(card.card_id)}</strong><small>Card UID</small><code>${escapeHtml(card.secure_token)}</code><small>Secure token · write to the card</small></div></article>`
   )).join("");
   const claimSlips = cards.map((card) => (
     `<article class="batch-card claim-batch-slip"><span>TAP FARE · CARD CLAIM CODE</span><strong>${escapeHtml(card.card_id)}</strong><b>${escapeHtml(card.claim_code)}</b><small>Give this code separately with the matching card.</small></article>`
   )).join("");
-  target.innerHTML = `<div class="batch-result-heading"><div><h3>${cards.length} cards ready for store stock</h3><p class="muted">Print the QR cards and claim-code slips as separate sheets. Match them by card ID. Claim codes are shown once—print the slips now; reset a code if its slip is lost.</p></div><div class="batch-print-actions"><button class="button" type="button" data-batch-print="qr">Print QR cards</button><button class="button secondary" type="button" data-batch-print="codes">Print claim slips</button></div></div><div id="batch-print-status" class="result" aria-live="polite"></div><section id="batch-qr-sheet" class="batch-print-sheet"><h3>QR cards · attach one to each physical card</h3>${qrCards}</section><section id="batch-codes-sheet" class="batch-print-sheet"><h3>Claim codes · give each code separately</h3>${claimSlips}</section>`;
+  target.innerHTML = `<div class="batch-result-heading"><div><h3>${cards.length} cards ready for store stock</h3><p class="muted">Print the card details and claim-code slips as separate sheets. Match them by card UID. Secure tokens and claim codes are shown once—print them now; reset a code if its slip is lost.</p></div><div class="batch-print-actions"><button class="button" type="button" data-batch-print="cards">Print card details</button><button class="button secondary" type="button" data-batch-print="codes">Print claim slips</button></div></div><div id="batch-print-status" class="result" aria-live="polite"></div><section id="batch-cards-sheet" class="batch-print-sheet"><h3>Card details · write each secure token to its card</h3>${cardSheets}</section><section id="batch-codes-sheet" class="batch-print-sheet"><h3>Claim codes · give each code separately</h3>${claimSlips}</section>`;
 }
 
 function printCard(card) {
@@ -456,13 +438,7 @@ function printCard(card) {
   window.print();
 }
 
-async function printBatchSheet(sheet) {
-  const images = Array.from(sheet.querySelectorAll("img"));
-  await Promise.all(images.map((image) =>
-    image.decode().catch(() => {
-      throw new Error(`Could not load QR image for ${image.alt}`);
-    })
-  ));
+function printBatchSheet(sheet) {
   printCard(sheet);
 }
 
@@ -651,11 +627,11 @@ function renderCardInventory(data) {
         ? `<button class="button secondary" type="button" data-inventory-reset="${escapeHtml(card.card_id)}" data-code-ready="${card.claim_code_ready}">${card.claim_code_ready ? "Reset code" : "Issue code"}</button>`
         : "";
       const printAction = card.status === "active"
-        ? `<button class="button secondary" type="button" data-inventory-print="${escapeHtml(card.card_id)}" data-balance="${escapeHtml(card.balance)}">Print QR</button>`
+        ? `<button class="button secondary" type="button" data-inventory-print="${escapeHtml(card.card_id)}" data-balance="${escapeHtml(card.balance)}">View card</button>`
         : "";
       return `<tr><td><strong>${escapeHtml(card.card_id)}</strong></td><td><span class="pill inventory-state">${escapeHtml(status)}</span></td><td>${escapeHtml(card.owner_name || "—")}</td><td>${money(card.balance)}</td><td>${escapeHtml(new Date(card.created_at).toLocaleDateString())}</td><td><div class="inventory-row-actions">${printAction}${codeAction}</div></td></tr>`;
     });
-    target.innerHTML = `<table><thead><tr><th>Card ID</th><th>Status</th><th>Rider</th><th>Balance</th><th>Created</th><th>Actions</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+    target.innerHTML = `<table><thead><tr><th>Card UID</th><th>Status</th><th>Rider</th><th>Balance</th><th>Created</th><th>Actions</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
   }
   const first = data.total === 0 ? 0 : data.offset + 1;
   const last = Math.min(data.offset + data.cards.length, data.total);
@@ -721,19 +697,19 @@ function renderRiderCards(cards) {
     const cardIdPrefix = cardIdSplit < 0 ? "" : card.card_id.slice(0, cardIdSplit + 1);
     const cardIdSuffix = card.card_id.slice(cardIdPrefix.length);
     const cardIdMarkup = `${escapeHtml(cardIdPrefix)}${(cardIdSuffix.match(/.{1,4}/g) || []).map(escapeHtml).join("<wbr>")}`;
-    const qr = card.status === "active"
-      ? `<div class="qr-frame"><span class="qr-corner tl"></span><span class="qr-corner tr"></span><span class="qr-corner bl"></span><span class="qr-corner br"></span><img alt="QR pass for card ${escapeHtml(card.card_id)}" src="/api/cards/${encodeURIComponent(card.card_id)}/qr"></div>`
-      : `<div class="qr-frame is-inactive"><div class="card-state">${escapeHtml(card.status)}</div></div>`;
+    const visual = card.status === "active"
+      ? `<div class="rider-card-visual"><span class="rider-card-chip" aria-hidden="true"></span><span class="rider-card-uid-label">Card UID</span><code class="rider-card-uid">${escapeHtml(card.card_id)}</code></div>`
+      : `<div class="rider-card-visual is-inactive"><div class="card-state">${escapeHtml(card.status)}</div></div>`;
     const activity = card.recent_activity.length
       ? `<ul>${card.recent_activity.map((entry) => `<li><span>${escapeHtml(entry.kind)} · ${escapeHtml(entry.note || "")}</span><b>${Number(entry.amount) > 0 ? "+" : ""}${money(entry.amount)}</b></li>`).join("")}</ul>`
       : '<p class="muted">No activity yet.</p>';
     const printAction = card.status === "active"
-      ? `<button class="button secondary" type="button" data-card-action="print" data-card-id="${escapeHtml(card.card_id)}">${ICON_PRINT}Print QR</button>`
+      ? `<button class="button secondary" type="button" data-card-action="print" data-card-id="${escapeHtml(card.card_id)}">${ICON_PRINT}Print card</button>`
       : "";
     const cardActions = card.status === "replaced"
       ? ""
       : `${printAction}<button class="button secondary" type="button" data-card-action="freeze" data-card-id="${escapeHtml(card.card_id)}">${ICON_FREEZE}${card.status === "frozen" ? "Unfreeze" : "Freeze"}</button><button class="button secondary" type="button" data-card-action="reissue" data-card-id="${escapeHtml(card.card_id)}">${ICON_REISSUE}Reissue</button>`;
-    return `<article class="rider-card">${qr}<div class="rider-card-info"><div class="rider-card-title"><div><span class="card-label">TAP FARE CARD</span><h3>${cardIdMarkup}</h3></div><span class="pill">${escapeHtml(card.status)}</span></div><div class="card-balance"><span>Balance</span><strong>${money(card.balance)}</strong></div><div class="card-actions">${cardActions}</div><h4>Recent activity</h4>${activity}</div></article>`;
+    return `<article class="rider-card">${visual}<div class="rider-card-info"><div class="rider-card-title"><div><span class="card-label">TAP FARE CARD</span><h3>${cardIdMarkup}</h3></div><span class="pill">${escapeHtml(card.status)}</span></div><div class="card-balance"><span>Balance</span><strong>${money(card.balance)}</strong></div><div class="card-actions">${cardActions}</div><h4>Recent activity</h4>${activity}</div></article>`;
   }).join("");
 }
 
@@ -897,15 +873,6 @@ $("#staff-login-form").addEventListener("submit", async (event) => {
 });
 
 $("#staff-sign-out").addEventListener("click", async () => {
-  try {
-    if (scanner && scannerRunning) await scanner.stop();
-  } catch (error) {
-    showNotice($("#operator-status"), `Could not stop the camera: ${error.message}`, "error");
-    return;
-  }
-  scannerRunning = false;
-  $("#start-camera").hidden = false;
-  $("#stop-camera").hidden = true;
   if (gpsWatchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(gpsWatchId);
   gpsWatchId = null;
   latestGps = null;
@@ -981,11 +948,6 @@ $("#rider-login-form").addEventListener("submit", async (event) => {
 
 $("#rider-sign-out").addEventListener("click", async () => {
   try {
-    if (claimScanner && claimScannerRunning) await claimScanner.stop();
-    claimScannerRunning = false;
-    $("#claim-reader").hidden = true;
-    $("#start-claim-camera").hidden = false;
-    $("#stop-claim-camera").hidden = true;
     await request("/api/auth/logout", { method: "POST" });
     $("#rider-account").hidden = true;
     $("#public-hero").hidden = false;
@@ -1099,47 +1061,6 @@ $("#rider-activity-more").addEventListener("click", () => {
   void loadRiderActivity({ append: true });
 });
 
-$("#start-claim-camera").addEventListener("click", async () => {
-  if (!window.Html5Qrcode) {
-    showNotice($("#rider-account-status"), "QR scanner library did not load. Enter the QR token manually.", "error");
-    return;
-  }
-  if (!claimScanner) claimScanner = new Html5Qrcode("claim-reader");
-  $("#claim-reader").hidden = false;
-  try {
-    await claimScanner.start({ facingMode: "environment" }, { fps: 12, qrbox: { width: 220, height: 220 } }, async (text) => {
-      if (!claimScannerRunning) return;
-      try {
-        const pass = parsePass(text);
-        if (!pass.qr_token) throw new Error("Ask the operator to print the updated QR for this card.");
-        $("#claim-card-form [name=qr_token]").value = pass.qr_token;
-        await claimScanner.stop();
-        claimScannerRunning = false;
-        $("#claim-reader").hidden = true;
-        $("#start-claim-camera").hidden = false;
-        $("#stop-claim-camera").hidden = true;
-        showNotice($("#rider-account-status"), "Card QR scanned. Enter the separate claim code to continue.");
-      } catch (error) {
-        showNotice($("#rider-account-status"), error.message, "error");
-      }
-    }, () => {});
-    claimScannerRunning = true;
-    $("#start-claim-camera").hidden = true;
-    $("#stop-claim-camera").hidden = false;
-  } catch (error) {
-    $("#claim-reader").hidden = true;
-    showNotice($("#rider-account-status"), `Camera unavailable: ${error.message}`, "error");
-  }
-});
-
-$("#stop-claim-camera").addEventListener("click", async () => {
-  if (claimScanner && claimScannerRunning) await claimScanner.stop();
-  claimScannerRunning = false;
-  $("#claim-reader").hidden = true;
-  $("#start-claim-camera").hidden = false;
-  $("#stop-claim-camera").hidden = true;
-});
-
 $("#rider-cards").addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-card-action]");
   if (!button) return;
@@ -1149,13 +1070,18 @@ $("#rider-cards").addEventListener("click", async (event) => {
     printCard(button.closest(".rider-card"));
     return;
   }
-  if (action === "reissue" && !window.confirm("Reissue this card and move its full balance to the replacement? The old QR will stop working.")) return;
+  let body;
+  if (action === "reissue") {
+    const newUid = window.prompt("Enter the UID of the replacement DESFire card (the operator taps it on the reader). The old card will stop working.", "");
+    if (!newUid) return;
+    body = JSON.stringify({ card_uid: newUid.trim() });
+  }
   button.disabled = true;
   try {
-    const response = await request(`/api/cards/${encodeURIComponent(cardId)}/${action}`, { method: "POST" });
+    const response = await request(`/api/cards/${encodeURIComponent(cardId)}/${action}`, { method: "POST", ...(body ? { body } : {}) });
     await refreshRiderAccount();
     if (action === "reissue") {
-      showNotice($("#rider-account-status"), `Replacement card ${response.card_id} created. Print its new QR.`);
+      showNotice($("#rider-account-status"), `Replacement card ${response.card_id} created. Ask the operator to write its new secure token to the card.`);
     } else {
       showNotice($("#rider-account-status"), `Card is now ${response.status}.`);
     }
@@ -1168,7 +1094,7 @@ $("#rider-cards").addEventListener("click", async (event) => {
 $("#cashier").addEventListener("click", async (event) => {
   const batchButton = event.target.closest("button[data-batch-print]");
   if (batchButton) {
-    const sheetId = batchButton.dataset.batchPrint === "qr" ? "batch-qr-sheet" : "batch-codes-sheet";
+    const sheetId = batchButton.dataset.batchPrint === "cards" ? "batch-cards-sheet" : "batch-codes-sheet";
     batchButton.disabled = true;
     try {
       await printBatchSheet(document.getElementById(sheetId));
@@ -1274,10 +1200,17 @@ $("#inventory-results").addEventListener("click", async (event) => {
 
 $("#issue-card-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const button = event.currentTarget.querySelector("button[type=submit]");
+  const formElement = event.currentTarget;
+  const button = formElement.querySelector("button[type=submit]");
+  const cardUid = cleanCardUid(new FormData(formElement).get("card_uid") || "");
+  if (!cardUid) {
+    showNotice($("#cashier-result"), "Enter the card UID from the DESFire reader.", "error");
+    return;
+  }
   button.disabled = true;
   try {
-    const card = await request("/api/operator/cards", { method: "POST" }, true);
+    const card = await request("/api/operator/cards", { method: "POST", body: JSON.stringify({ card_uid: cardUid }) }, true);
+    formElement.reset();
     renderIssuedCard(card, $("#cashier-result"), true);
     try {
       await loadAdmin();
@@ -1300,12 +1233,19 @@ $("#issue-card-batch-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const formElement = event.currentTarget;
   const button = formElement.querySelector("button[type=submit]");
-  const count = Number(new FormData(formElement).get("count"));
+  const cardUids = (new FormData(formElement).get("card_uids") || "")
+    .split(/\r?\n/)
+    .map((value) => cleanCardUid(value))
+    .filter(Boolean);
+  if (!cardUids.length) {
+    showNotice($("#cashier-result"), "Enter at least one card UID.", "error");
+    return;
+  }
   button.disabled = true;
   try {
     const batch = await request(
       "/api/operator/cards/batch",
-      { method: "POST", body: JSON.stringify({ count }) },
+      { method: "POST", body: JSON.stringify({ card_uids: cardUids }) },
       true
     );
     renderIssuedCardBatch(batch.cards, $("#batch-result"));
@@ -1458,43 +1398,6 @@ $("#end-trip").addEventListener("click", async () => {
   }
 });
 
-$("#start-camera").addEventListener("click", async () => {
-  if (!window.Html5Qrcode) {
-    $("#offline-info").textContent = "QR scanner library did not load. Check the connection and reload.";
-    return;
-  }
-  if (!$("#vehicle-select").value) {
-    $("#offline-info").textContent = "Choose a vehicle first.";
-    return;
-  }
-  if (window.AudioContext) {
-    audioContext = audioContext || new AudioContext();
-    audioContext.resume().catch((error) => console.warn("Audio feedback unavailable", error));
-  }
-  if (!scanner) scanner = new Html5Qrcode("reader");
-  try {
-    await scanner.start({ facingMode: "environment" }, { fps: 12, qrbox: { width: 240, height: 240 } }, (text) => {
-      try {
-        recordScan(parsePass(text));
-      } catch (error) {
-        invalidateScan(error.message);
-      }
-    }, () => {});
-    scannerRunning = true;
-    $("#start-camera").hidden = true;
-    $("#stop-camera").hidden = false;
-  } catch (error) {
-    $("#offline-info").textContent = `Camera unavailable: ${error.message}`;
-  }
-});
-
-$("#stop-camera").addEventListener("click", async () => {
-  if (scanner && scannerRunning) await scanner.stop();
-  scannerRunning = false;
-  $("#start-camera").hidden = false;
-  $("#stop-camera").hidden = true;
-});
-
 $("#manual-entry-toggle").addEventListener("click", () => {
   const form = $("#manual-entry-form");
   const open = form.hidden;
@@ -1505,22 +1408,19 @@ $("#manual-entry-toggle").addEventListener("click", () => {
 
 $("#manual-entry-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const input = $("#manual-entry-input");
-  const value = input.value.trim();
-  if (!value) return;
-  let pass;
-  try {
-    pass = parsePass(value);
-  } catch {
-    const cardId = value.toUpperCase();
-    const card = roster.find((item) => (item.card_id || item.card_code || "").toUpperCase() === cardId);
-    if (!card) {
-      invalidateScan("INVALID · card is not in the downloaded active-card list.");
-      return;
-    }
-    pass = { card_id: card.card_id, qr_token: card.qr_token };
+  const uidInput = $("#manual-entry-input");
+  const tokenInput = $("#manual-token-input");
+  const cardUid = cleanCardUid(uidInput.value);
+  const secureToken = tokenInput.value.trim();
+  if (!cardUid) return;
+  if (window.AudioContext) {
+    audioContext = audioContext || new AudioContext();
+    audioContext.resume().catch((error) => console.warn("Audio feedback unavailable", error));
   }
-  if (recordScan(pass)) input.value = "";
+  if (recordScan({ card_uid: cardUid, secure_token: secureToken })) {
+    uidInput.value = "";
+    tokenInput.value = "";
+  }
 });
 
 $("#refresh-admin").addEventListener("click", async () => {

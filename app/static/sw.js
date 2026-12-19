@@ -1,5 +1,5 @@
-const CACHE = "tap-fare-v27";
-const CORE = ["/", "/staff", "/static/index.html", "/static/styles.css?v=27", "/static/app.js?v=27", "/static/manifest.webmanifest"];
+const CACHE = "tap-fare-v28";
+const CORE = ["/", "/staff", "/static/index.html", "/static/styles.css?v=28", "/static/app.js?v=28", "/static/manifest.webmanifest"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(CORE)).then(() => self.skipWaiting()));
 });
@@ -9,15 +9,6 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.pathname.startsWith("/api/")) return;
-  if (url.hostname === "unpkg.com") {
-    event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request).then((response) => {
-      if (response.ok || response.type === "opaque") {
-        caches.open(CACHE).then((cache) => cache.put(event.request, response.clone()));
-      }
-      return response;
-    })));
-    return;
-  }
   if (url.origin === self.location.origin) {
     event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request).then((response) => {
       if (response.ok) caches.open(CACHE).then((cache) => cache.put(event.request, response.clone()));

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
-import io
 import math
 import os
 import re
@@ -16,7 +14,6 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Generator, Literal
 
-import qrcode
 import psycopg
 from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import Request as GoogleAuthRequest
@@ -31,7 +28,6 @@ ROOT = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("DB_PATH", "data/fares.db"))
 DATABASE_URL = os.environ.get("DATABASE_URL")
 OPERATOR_API_KEY = os.environ.get("OPERATOR_API_KEY", "")
-QR_SECRET = os.environ.get("QR_SECRET", "")
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
 MAX_CARD_BALANCE_CENTAVOS = 500_000
 RIDER_SESSION_DAYS = 30
@@ -68,8 +64,8 @@ if (
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    if not OPERATOR_API_KEY or not QR_SECRET:
-        raise RuntimeError("Set OPERATOR_API_KEY and QR_SECRET before starting the app")
+    if not OPERATOR_API_KEY:
+        raise RuntimeError("Set OPERATOR_API_KEY before starting the app")
     _init_db()
     yield
 
@@ -121,29 +117,28 @@ def calculate_toto_fare(distance_km: float | None) -> Decimal:
     return min(fare, MAX_ROUTE_FARE_PHP).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def _legacy_signature(card_code: str) -> str:
-    return hmac.new(QR_SECRET.encode(), card_code.encode(), hashlib.sha256).hexdigest()
+CARD_UID_PATTERN = re.compile(r"^[0-9A-F]{8,20}$")
 
 
-def _sign_qr_token(card_id: str, token_version: int) -> str:
-    payload = f"v1.{card_id}.{token_version}"
-    digest = hmac.new(QR_SECRET.encode(), payload.encode(), hashlib.sha256).digest()
-    signature = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
-    return f"{payload}.{signature}"
+def _clean_card_uid(raw: str) -> str:
+    return re.sub(r"[\s:.\-]", "", raw or "").upper()
 
 
-def _verify_qr_token(token: str) -> tuple[str, int] | None:
-    parts = token.strip().split(".")
-    if len(parts) != 4 or parts[0] != "v1" or not parts[2].isdigit() or not parts[3].isascii():
-        return None
-    _, card_id, version_text, provided_signature = parts
-    version = int(version_text)
-    if not card_id or version < 1:
-        return None
-    expected_signature = _sign_qr_token(card_id, version).rsplit(".", 1)[1]
-    if not hmac.compare_digest(expected_signature, provided_signature):
-        return None
-    return card_id, version
+def _normalize_card_uid(raw: str) -> str:
+    """Normalize and validate a MIFARE DESFire UID typed by a rider or reader."""
+    cleaned = _clean_card_uid(raw)
+    if not CARD_UID_PATTERN.fullmatch(cleaned):
+        raise HTTPException(status_code=422, detail="Card UID must be 8-20 hexadecimal characters")
+    return cleaned
+
+
+def _card_uid_or_none(raw: str | None) -> str | None:
+    cleaned = _clean_card_uid(raw or "")
+    return cleaned if CARD_UID_PATTERN.fullmatch(cleaned) else None
+
+
+def _new_secure_token() -> str:
+    return secrets.token_hex(16)
 
 
 def _hash_secret(raw: str) -> str:
@@ -293,7 +288,6 @@ def _init_db() -> None:
                 id TEXT PRIMARY KEY,
                 full_name TEXT NOT NULL,
                 card_code TEXT NOT NULL UNIQUE,
-                qr_signature TEXT NOT NULL,
                 balance_cents INTEGER NOT NULL DEFAULT 0 CHECK (balance_cents >= 0),
                 is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
                 created_at TEXT NOT NULL
@@ -345,10 +339,9 @@ def _init_db() -> None:
                 claimed_at {timestamp_type},
                 status TEXT NOT NULL DEFAULT 'active'
                     CHECK (status IN ('active', 'frozen', 'replaced')),
-                token_version INTEGER NOT NULL DEFAULT 1,
+                secure_token_hash TEXT,
                 balance_cents BIGINT NOT NULL DEFAULT 0,
                 replaced_by_card_id TEXT REFERENCES cards(id),
-                legacy_qr_signature TEXT,
                 legacy_owner_name TEXT,
                 created_at {timestamp_type} NOT NULL
             );
@@ -418,6 +411,8 @@ def _init_db() -> None:
             db.execute(
                 "ALTER TABLE rider_accounts ADD COLUMN password_set INTEGER NOT NULL DEFAULT 1"
             )
+        if "secure_token_hash" not in _table_columns(db, "cards"):
+            db.execute("ALTER TABLE cards ADD COLUMN secure_token_hash TEXT")
         if db.postgres:
             db.execute("ALTER TABLE cards DROP CONSTRAINT IF EXISTS cards_balance_cents_check")
         else:
@@ -441,13 +436,12 @@ def _migrate_legacy_cards(db: DatabaseConnection) -> None:
     legacy_riders = db.execute("SELECT * FROM riders").fetchall()
     for rider in legacy_riders:
         db.execute(
-            "INSERT INTO cards (id, balance_cents, status, token_version, legacy_qr_signature, legacy_owner_name, created_at) "
-            "VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+            "INSERT INTO cards (id, balance_cents, status, legacy_owner_name, created_at) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
             (
                 rider["card_code"],
                 rider["balance_cents"],
                 "active" if rider["is_active"] else "frozen",
-                rider["qr_signature"],
                 rider["full_name"],
                 _db_timestamp(db, rider["created_at"]),
             ),
@@ -566,8 +560,16 @@ class GoogleLoginRequest(BaseModel):
     credential: str = Field(min_length=1, max_length=10000)
 
 
+class CardIssue(BaseModel):
+    card_uid: str = Field(min_length=8, max_length=40)
+
+
+class CardReissue(BaseModel):
+    card_uid: str = Field(min_length=8, max_length=40)
+
+
 class CardClaim(BaseModel):
-    qr_token: str = Field(min_length=1, max_length=256)
+    card_uid: str = Field(min_length=8, max_length=40)
     claim_code: str = Field(pattern=r"^\d{6}$")
 
 
@@ -580,7 +582,7 @@ class TopupRequest(BaseModel):
 
 
 class CardBatchRequest(BaseModel):
-    count: int = Field(ge=1, le=100)
+    card_uids: list[str] = Field(min_length=1, max_length=100)
 
 
 class VehicleCreate(BaseModel):
@@ -591,9 +593,8 @@ class VehicleCreate(BaseModel):
 
 class OfflineTrip(BaseModel):
     trip_uuid: uuid.UUID
-    qr_token: str | None = Field(default=None, max_length=256)
-    card_code: str | None = Field(default=None, max_length=32)
-    qr_signature: str | None = Field(default=None, max_length=64)
+    card_uid: str = Field(min_length=8, max_length=40)
+    secure_token: str = Field(min_length=1, max_length=128)
     vehicle_plate: str = Field(min_length=1, max_length=20)
     scanned_at: datetime
 
@@ -604,7 +605,8 @@ class TripBatch(BaseModel):
 
 class TapEvent(BaseModel):
     event_id: uuid.UUID
-    token: str = Field(min_length=1, max_length=256)
+    card_uid: str = Field(min_length=8, max_length=40)
+    secure_token: str = Field(min_length=1, max_length=128)
     bus_id: str = Field(min_length=1, max_length=40)
     trip_id: str = Field(min_length=1, max_length=64)
     lat: float | None = None
@@ -639,24 +641,9 @@ class CloseTripRequest(BaseModel):
         return self
 
 
-def _verified_toto_token(token: str) -> tuple[str, int | None] | None:
-    verified = _verify_qr_token(token)
-    if verified is not None:
-        return verified
-    parts = token.strip().split(".")
-    if len(parts) != 2 or not parts[0] or not parts[1].isascii():
-        return None
-    card_id, signature = parts
-    expected = _legacy_signature(card_id)
-    return (card_id, None) if hmac.compare_digest(expected, signature) else None
-
-
-def _new_card_id(db: DatabaseConnection) -> str:
-    for _ in range(10):
-        card_id = f"BUS-{secrets.token_hex(16).upper()}"
-        if not db.execute("SELECT 1 FROM cards WHERE id = ?", (card_id,)).fetchone():
-            return card_id
-    raise HTTPException(status_code=503, detail="Could not allocate a unique card code")
+def _verify_card_credentials(card: Any, secure_token: str) -> bool:
+    stored = card["secure_token_hash"] if card is not None else None
+    return bool(stored) and _verify_secret(secure_token, stored)
 
 
 def _normalize_email(email: str) -> str:
@@ -724,24 +711,27 @@ Rider = Depends(require_rider)
 def _card_payload(card: Any, owner_name: str | None = None) -> dict[str, object]:
     return {
         "card_id": card["id"],
+        "card_uid": card["id"],
         "owner_name": owner_name,
         "status": card["status"],
         "balance": _cents_to_money(card["balance_cents"]),
-        "qr_token": _sign_qr_token(card["id"], card["token_version"])
-        if card["status"] != "replaced"
-        else None,
     }
 
 
-def _create_card(db: DatabaseConnection, claim_code_hash: str | None = None, user_id: str | None = None) -> tuple[str, int]:
-    card_id = _new_card_id(db)
+def _create_card(
+    db: DatabaseConnection,
+    card_uid: str,
+    secure_token_hash: str,
+    claim_code_hash: str | None = None,
+    user_id: str | None = None,
+) -> str:
     now = datetime.now(timezone.utc)
     db.execute(
-        "INSERT INTO cards (id, user_id, claim_code_hash, status, token_version, balance_cents, created_at) "
-        "VALUES (?, ?, ?, 'active', 1, 0, ?)",
-        (card_id, user_id, claim_code_hash, _db_timestamp(db, now)),
+        "INSERT INTO cards (id, user_id, claim_code_hash, secure_token_hash, status, balance_cents, created_at) "
+        "VALUES (?, ?, ?, ?, 'active', 0, ?)",
+        (card_uid, user_id, claim_code_hash, secure_token_hash, _db_timestamp(db, now)),
     )
-    return card_id, 1
+    return card_uid
 
 
 def _insert_ledger_entry(
@@ -1092,15 +1082,25 @@ def list_card_inventory(
 
 
 @app.post("/api/operator/cards", dependencies=[Operator], status_code=201)
-def issue_card() -> dict[str, object]:
+def issue_card(payload: CardIssue) -> dict[str, object]:
+    card_uid = _normalize_card_uid(payload.card_uid)
+    secure_token = _new_secure_token()
     claim_code = f"{secrets.randbelow(900_000) + 100_000:06d}"
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        card_id, token_version = _create_card(db, claim_code_hash=_hash_secret(claim_code))
+        if db.execute("SELECT 1 FROM cards WHERE id = ?", (card_uid,)).fetchone():
+            raise HTTPException(status_code=409, detail="This card UID is already registered")
+        _create_card(
+            db,
+            card_uid,
+            _hash_secret(secure_token),
+            claim_code_hash=_hash_secret(claim_code),
+        )
         db.commit()
     return {
-        "card_id": card_id,
-        "qr_token": _sign_qr_token(card_id, token_version),
+        "card_id": card_uid,
+        "card_uid": card_uid,
+        "secure_token": secure_token,
         "claim_code": claim_code,
         "status": "active",
         "balance": "0.00",
@@ -1109,19 +1109,30 @@ def issue_card() -> dict[str, object]:
 
 @app.post("/api/operator/cards/batch", dependencies=[Operator], status_code=201)
 def issue_card_batch(payload: CardBatchRequest) -> dict[str, object]:
-    claim_codes: list[tuple[str, str]] = []
-    for _ in range(payload.count):
-        claim_code = f"{secrets.randbelow(900_000) + 100_000:06d}"
-        claim_codes.append((claim_code, _hash_secret(claim_code)))
+    card_uids = [_normalize_card_uid(value) for value in payload.card_uids]
+    if len(set(card_uids)) != len(card_uids):
+        raise HTTPException(status_code=422, detail="Card UIDs must be unique within a batch")
+    prepared = [
+        (card_uid, _new_secure_token(), f"{secrets.randbelow(900_000) + 100_000:06d}")
+        for card_uid in card_uids
+    ]
     cards: list[dict[str, object]] = []
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        for claim_code, claim_code_hash in claim_codes:
-            card_id, token_version = _create_card(db, claim_code_hash=claim_code_hash)
+        for card_uid, secure_token, claim_code in prepared:
+            if db.execute("SELECT 1 FROM cards WHERE id = ?", (card_uid,)).fetchone():
+                raise HTTPException(status_code=409, detail=f"Card {card_uid} is already registered")
+            _create_card(
+                db,
+                card_uid,
+                _hash_secret(secure_token),
+                claim_code_hash=_hash_secret(claim_code),
+            )
             cards.append(
                 {
-                    "card_id": card_id,
-                    "qr_token": _sign_qr_token(card_id, token_version),
+                    "card_id": card_uid,
+                    "card_uid": card_uid,
+                    "secure_token": secure_token,
                     "claim_code": claim_code,
                     "status": "active",
                     "balance": "0.00",
@@ -1145,14 +1156,14 @@ def reset_card_claim_code(card_id: str) -> dict[str, str]:
         if card["user_id"] is not None or card["status"] != "active":
             raise HTTPException(status_code=409, detail="Only active, unclaimed cards can receive a new claim code")
         db.execute(
-            "UPDATE cards SET claim_code_hash = ?, claim_attempts = 0, legacy_qr_signature = NULL WHERE id = ?",
+            "UPDATE cards SET claim_code_hash = ?, claim_attempts = 0 WHERE id = ?",
             (_hash_secret(claim_code), card_id),
         )
         db.commit()
     return {
         "card_id": card_id,
+        "card_uid": card["id"],
         "claim_code": claim_code,
-        "qr_token": _sign_qr_token(card["id"], card["token_version"]),
         "status": card["status"],
         "balance": _cents_to_money(card["balance_cents"]),
     }
@@ -1160,18 +1171,15 @@ def reset_card_claim_code(card_id: str) -> dict[str, str]:
 
 @app.post("/api/cards/claim")
 def claim_card(payload: CardClaim, user: dict[str, str] = Rider) -> dict[str, object]:
-    verified = _verify_qr_token(payload.qr_token)
-    if verified is None:
-        raise HTTPException(status_code=400, detail="Invalid QR card token")
-    card_id, token_version = verified
+    card_id = _normalize_card_uid(payload.card_uid)
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
         card = db.execute(
             "SELECT * FROM cards WHERE id = ?" + _lock_clause(db),
             (card_id,),
         ).fetchone()
-        if card is None or card["token_version"] != token_version:
-            raise HTTPException(status_code=404, detail="Card not found or QR token is no longer valid")
+        if card is None:
+            raise HTTPException(status_code=404, detail="Card not found")
         if card["status"] != "active":
             raise HTTPException(status_code=409, detail="This card is not active")
         if card["user_id"] is not None:
@@ -1284,7 +1292,9 @@ def toggle_card_freeze(card_id: str, user: dict[str, str] = Rider) -> dict[str, 
 
 
 @app.post("/api/cards/{card_id}/reissue")
-def reissue_card(card_id: str, user: dict[str, str] = Rider) -> dict[str, object]:
+def reissue_card(card_id: str, payload: CardReissue, user: dict[str, str] = Rider) -> dict[str, object]:
+    new_card_id = _normalize_card_uid(payload.card_uid)
+    secure_token = _new_secure_token()
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
         old_card = db.execute(
@@ -1295,7 +1305,11 @@ def reissue_card(card_id: str, user: dict[str, str] = Rider) -> dict[str, object
             raise HTTPException(status_code=404, detail="Card not found")
         if old_card["status"] == "replaced":
             raise HTTPException(status_code=409, detail="This card has already been replaced")
-        new_card_id, _ = _create_card(db, user_id=user["id"])
+        if new_card_id == card_id:
+            raise HTTPException(status_code=422, detail="The replacement card must be a different card")
+        if db.execute("SELECT 1 FROM cards WHERE id = ?", (new_card_id,)).fetchone():
+            raise HTTPException(status_code=409, detail="This card UID is already registered")
+        _create_card(db, new_card_id, _hash_secret(secure_token), user_id=user["id"])
         balance = old_card["balance_cents"]
         db.execute("UPDATE cards SET balance_cents = ? WHERE id = ?", (balance, new_card_id))
         reissue_id = str(uuid.uuid4())
@@ -1320,29 +1334,15 @@ def reissue_card(card_id: str, user: dict[str, str] = Rider) -> dict[str, object
         )
         db.execute(
             "UPDATE cards SET balance_cents = 0, status = 'replaced', "
-            "replaced_by_card_id = ?, token_version = token_version + 1 WHERE id = ?",
+            "replaced_by_card_id = ? WHERE id = ?",
             (new_card_id, card_id),
         )
         db.commit()
         new_card = db.execute("SELECT * FROM cards WHERE id = ?", (new_card_id,)).fetchone()
     result = _card_payload(new_card, user["full_name"])
+    result["secure_token"] = secure_token
     result["replaced_card_id"] = card_id
     return result
-
-
-@app.get("/api/cards/{card_id}/qr")
-def get_card_qr(card_id: str) -> Response:
-    with _connect() as db:
-        card = db.execute(
-            "SELECT id, token_version FROM cards WHERE id = ? AND status = 'active'",
-            (card_id,),
-        ).fetchone()
-    if card is None:
-        raise HTTPException(status_code=404, detail="Active card not found")
-    image = qrcode.make(_sign_qr_token(card["id"], card["token_version"]))
-    output = io.BytesIO()
-    image.save(output, format="PNG")
-    return Response(content=output.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/cashier/topup", dependencies=[Operator])
@@ -1436,7 +1436,7 @@ def offline_rider_roster(response: Response) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
     with _connect() as db:
         rows = db.execute(
-            "SELECT c.id, c.token_version, c.balance_cents, c.legacy_qr_signature, "
+            "SELECT c.id, c.balance_cents, "
             "COALESCE(a.full_name, c.legacy_owner_name) AS full_name "
             "FROM cards c LEFT JOIN rider_accounts a ON a.id = c.user_id "
             "WHERE c.status = 'active' ORDER BY c.id"
@@ -1447,9 +1447,7 @@ def offline_rider_roster(response: Response) -> dict[str, object]:
         "riders": [
             {
                 "full_name": row["full_name"] or "Unclaimed card",
-                "card_id": row["id"],
-                "qr_token": _sign_qr_token(row["id"], row["token_version"]),
-                "qr_signature": row["legacy_qr_signature"],
+                "card_uid": row["id"],
                 "balance": _cents_to_money(row["balance_cents"]),
             }
             for row in rows
@@ -1467,35 +1465,20 @@ def sync_trips(batch: TripBatch) -> dict[str, object]:
             if db.execute("SELECT 1 FROM card_trips WHERE id = ?", (trip_id,)).fetchone():
                 results.append({"trip_uuid": trip_id, "status": "duplicate"})
                 continue
-            verified_token = _verify_qr_token(trip.qr_token) if trip.qr_token else None
-            legacy_card_id = trip.card_code if trip.qr_signature else None
-            if verified_token is None and legacy_card_id is None:
-                results.append({"trip_uuid": trip_id, "status": "invalid_pass"})
-                continue
-            card_id, qr_version = verified_token if verified_token is not None else (legacy_card_id, 1)
-            card = db.execute(
-                "SELECT * FROM cards WHERE id = ?" + _lock_clause(db),
-                (card_id,),
-            ).fetchone()
-            if card is None:
+            card_id = _card_uid_or_none(trip.card_uid)
+            card = (
+                db.execute(
+                    "SELECT * FROM cards WHERE id = ?" + _lock_clause(db),
+                    (card_id,),
+                ).fetchone()
+                if card_id
+                else None
+            )
+            if card is None or not _verify_card_credentials(card, trip.secure_token):
                 results.append({"trip_uuid": trip_id, "status": "invalid_pass"})
                 continue
             if card["status"] != "active":
                 results.append({"trip_uuid": trip_id, "status": "inactive_card"})
-                continue
-            if verified_token is not None:
-                if card["token_version"] != qr_version:
-                    results.append({"trip_uuid": trip_id, "status": "invalid_pass"})
-                    continue
-            elif (
-                card["token_version"] != 1
-                or not (trip.qr_signature or "").isascii()
-                or not card["legacy_qr_signature"]
-                or not card["legacy_qr_signature"].isascii()
-                or not hmac.compare_digest(card["legacy_qr_signature"], trip.qr_signature or "")
-                or not hmac.compare_digest(_legacy_signature(card_id), trip.qr_signature or "")
-            ):
-                results.append({"trip_uuid": trip_id, "status": "invalid_pass"})
                 continue
             vehicle = db.execute(
                 "SELECT * FROM vehicles WHERE plate_number = ?", (trip.vehicle_plate.strip().upper(),)
@@ -1582,31 +1565,18 @@ def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
         db.execute("BEGIN IMMEDIATE")
         for event in ordered_events:
             event_id = str(event.event_id)
-            verified = _verified_toto_token(event.token)
-            if verified is None:
+            card_id = _card_uid_or_none(event.card_uid)
+            card = (
+                db.execute(
+                    "SELECT * FROM cards WHERE id = ?" + _lock_clause(db),
+                    (card_id,),
+                ).fetchone()
+                if card_id
+                else None
+            )
+            if card is None or not _verify_card_credentials(card, event.secure_token):
                 results.append({"event_id": event_id, "status": "invalid_pass"})
                 continue
-            card_id, token_version = verified
-            card = db.execute(
-                "SELECT * FROM cards WHERE id = ?" + _lock_clause(db),
-                (card_id,),
-            ).fetchone()
-            if card is None:
-                results.append({"event_id": event_id, "status": "invalid_pass"})
-                continue
-            if token_version is not None and card["token_version"] != token_version:
-                results.append({"event_id": event_id, "status": "invalid_pass"})
-                continue
-            if token_version is None:
-                signature = event.token.strip().split(".", 1)[1]
-                stored_signature = card["legacy_qr_signature"] or ""
-                if (
-                    card["token_version"] != 1
-                    or not stored_signature.isascii()
-                    or not hmac.compare_digest(stored_signature, signature)
-                ):
-                    results.append({"event_id": event_id, "status": "invalid_pass"})
-                    continue
 
             bus_id = event.bus_id.strip()
             bus_trip_id = event.trip_id.strip()
