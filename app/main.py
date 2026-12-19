@@ -137,20 +137,25 @@ def _card_uid_or_none(raw: str | None) -> str | None:
     return cleaned if CARD_UID_PATTERN.fullmatch(cleaned) else None
 
 
-CARD_NUMBER_PATTERN = re.compile(r"^\d{16}$")
+CARD_NUMBER_PREFIX = "SC"
+CARD_NUMBER_PATTERN = re.compile(r"^SC-[0-9A-F]{4}-[0-9A-F]{4}$")
 
 
 def _clean_card_number(raw: str) -> str:
-    return re.sub(r"[\s-]", "", raw or "")
+    compact = re.sub(r"[^0-9A-Za-z]", "", raw or "").upper()
+    if re.fullmatch(r"SC[0-9A-F]{8}", compact):
+        return f"{compact[:2]}-{compact[2:6]}-{compact[6:]}"
+    return compact
 
 
 def _new_card_number() -> str:
-    """Generate a 16-digit, ATM-style card number that never starts with zero."""
-    return f"{secrets.randbelow(9 * 10**15) + 10**15:016d}"
+    """Generate a printed card ID in the SC-XXXX-XXXX format shown on the card."""
+    body = secrets.token_hex(4).upper()
+    return f"{CARD_NUMBER_PREFIX}-{body[:4]}-{body[4:]}"
 
 
 def _find_card(db: DatabaseConnection, identifier: str, *, lock: bool = False) -> Any:
-    """Look up a card by its short 16-digit number (preferred) or its DESFire UID."""
+    """Look up a card by its printed SC-XXXX-XXXX card ID (preferred) or its DESFire UID."""
     number = _clean_card_number(identifier)
     if CARD_NUMBER_PATTERN.fullmatch(number):
         card = db.execute(
@@ -559,14 +564,17 @@ def _migrate_legacy_cards(db: DatabaseConnection) -> None:
 
 
 def _backfill_card_numbers(db: DatabaseConnection) -> None:
-    """Give every card a short 16-digit number, including migrated legacy cards."""
-    cards = db.execute("SELECT id FROM cards WHERE card_number IS NULL").fetchall()
-    for card in cards:
+    """Give every card a printed SC-XXXX-XXXX ID, including migrated legacy cards."""
+    changed = 0
+    for card in db.execute("SELECT id, card_number FROM cards").fetchall():
+        if CARD_NUMBER_PATTERN.fullmatch(card["card_number"] or ""):
+            continue
         db.execute(
             "UPDATE cards SET card_number = ? WHERE id = ?",
             (_new_card_number(), card["id"]),
         )
-    if cards:
+        changed += 1
+    if changed:
         db.commit()
 
 
@@ -619,7 +627,7 @@ class CardReissue(BaseModel):
 
 
 class CardClaim(BaseModel):
-    card_number: str = Field(min_length=16, max_length=40)
+    card_number: str = Field(min_length=10, max_length=20)
     claim_code: str = Field(pattern=r"^\d{6}$")
 
 
@@ -1230,7 +1238,7 @@ def reset_card_claim_code(card_id: str) -> dict[str, str]:
 def claim_card(payload: CardClaim, user: dict[str, str] = Rider) -> dict[str, object]:
     card_number = _clean_card_number(payload.card_number)
     if not CARD_NUMBER_PATTERN.fullmatch(card_number):
-        raise HTTPException(status_code=422, detail="Enter the 16-digit card number printed on the card")
+        raise HTTPException(status_code=422, detail="Enter the card ID printed on the card, like SC-2C5B-GDC4")
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
         card = db.execute(

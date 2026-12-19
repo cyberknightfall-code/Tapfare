@@ -229,13 +229,37 @@ function cleanCardUid(value) {
 }
 
 function cleanCardNumber(value) {
-  return String(value || "").replace(/[\s-]/g, "");
+  const compact = String(value || "").replace(/[^0-9A-Za-z]/g, "").toUpperCase();
+  return /^SC[0-9A-F]{8}$/.test(compact) ? `${compact.slice(0, 2)}-${compact.slice(2, 6)}-${compact.slice(6)}` : compact;
 }
 
 function formatCardNumber(value) {
-  const text = String(value == null ? "" : value).trim();
-  const digits = cleanCardNumber(text);
-  return /^\d{16}$/.test(digits) ? digits.match(/.{1,4}/g).join(" ") : text;
+  const id = cleanCardNumber(value);
+  return /^SC-[0-9A-F]{4}-[0-9A-F]{4}$/.test(id) ? id : String(value == null ? "" : value).trim();
+}
+
+function maskedCardNumber(value) {
+  const id = formatCardNumber(value);
+  const match = id.match(/^(SC)-([0-9A-F]{4})-([0-9A-F]{4})$/);
+  return match ? `${match[1]}-${match[2]} •••• ${match[3]}` : id;
+}
+
+function formatClaimCode(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return /^\d{6}$/.test(digits) ? `${digits.slice(0, 3)} ${digits.slice(3)}` : String(value || "").trim();
+}
+
+const CARD_CHIP_LABEL = "MF3D43 (DESFire EV3)";
+const ICON_BUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17V6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5V17"></path><path d="M3 17h18"></path><path d="M7.5 8h9"></path><path d="M7.5 17v2.5M16.5 17v2.5"></path><circle cx="8" cy="13" r="1"></circle><circle cx="16" cy="13" r="1"></circle></svg>';
+const ICON_NFC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 3.5a17 17 0 0 1 0 17"></path><path d="M8.6 6.5a12 12 0 0 1 0 11"></path><path d="M13.2 9.5a7 7 0 0 1 0 5"></path><path d="M17.8 12.5a2.5 2.5 0 0 1 0 1"></path></svg>';
+
+function cardFrontMarkup(cardNumber) {
+  return `<div class="tapcard-front"><span class="tapcard-trace" aria-hidden="true"></span><div class="tapcard-face"><div class="tapcard-head"><span class="tapcard-brand">${ICON_BUS}<b>TAP FARE</b></span><span class="tapcard-nfc">${ICON_NFC}</span></div><p class="tapcard-sub">MIFARE DESFire EV3 · 13.56 MHz · AES-128</p><div class="tapcard-foot"><span class="tapcard-id">${escapeHtml(maskedCardNumber(cardNumber))}</span><span class="tapcard-country">PHILIPPINES</span></div></div></div>`;
+}
+
+function cardBackMarkup(cardNumber, claimCode) {
+  const claim = claimCode ? `<div class="tapcard-field"><span>CLAIM CODE:</span><b>${escapeHtml(formatClaimCode(claimCode))}</b></div>` : "";
+  return `<div class="tapcard-back"><span class="tapcard-backstripe" aria-hidden="true"></span><div class="tapcard-backbody"><p class="tapcard-backtitle">Tap on boarding and tap off when leaving the bus.<br>Link in the TAP FARE app using Card ID and Claim Code.</p><div class="tapcard-fields"><div class="tapcard-field"><span>CARD ID:</span><b>${escapeHtml(formatCardNumber(cardNumber))}</b></div><div class="tapcard-field"><span>CHIP:</span><b>${CARD_CHIP_LABEL}</b></div>${claim}</div><p class="tapcard-backfoot">Contactless NFC smartcard only · Account-based transit pass</p></div></div>`;
 }
 
 function playTones(frequencies) {
@@ -406,6 +430,7 @@ function escapeHtml(text) {
 }
 
 function renderIssuedCard(card, target, includeClaimCode = false) {
+  const cardNumber = formatCardNumber(card.card_number) || card.card_id;
   const secureToken = card.secure_token
     ? `<div class="card-secret"><span class="card-secret-label">Secure token · write to the DESFire card</span><code>${escapeHtml(card.secure_token)}</code></div>`
     : "";
@@ -413,16 +438,20 @@ function renderIssuedCard(card, target, includeClaimCode = false) {
     ? `<p class="card-meta">DESFire UID <code>${escapeHtml(card.card_uid)}</code></p>`
     : "";
   const claimCode = includeClaimCode && card.claim_code
-    ? `<div class="claim-code"><span class="claim-code-label">Separate 6-digit claim code</span><b class="claim-code-value">${escapeHtml(card.claim_code)}</b><button class="button secondary" type="button" data-print-claim-slip="${escapeHtml(card.card_number || card.card_id)}" data-claim-code="${escapeHtml(card.claim_code)}">Print claim slip</button><p>Give this one-time code to the rider separately from the card.</p></div>`
+    ? `<div class="claim-code"><span class="claim-code-label">Separate 6-digit claim code</span><b class="claim-code-value">${escapeHtml(card.claim_code)}</b><button class="button secondary" type="button" data-print-claim-slip="${escapeHtml(cardNumber)}" data-claim-code="${escapeHtml(card.claim_code)}">Print claim slip</button><p>Give this one-time code to the rider separately from the card.</p></div>`
     : "";
-  target.innerHTML = `<article class="pass-card"><div class="pass-card-body"><span class="card-secret-label">Card number</span><code class="card-uid">${escapeHtml(formatCardNumber(card.card_number) || card.card_id)}</code>${uidLine}<p>Balance: <b>${money(card.balance)}</b></p>${secureToken}<button class="button" type="button" data-print-card>Print card details</button>${claimCode}</div></article>`;
+  target.innerHTML = `<article class="pass-card"><div class="issued-card-visual tapcard-set">${cardFrontMarkup(cardNumber)}${cardBackMarkup(cardNumber, includeClaimCode ? card.claim_code : "")}</div><div class="pass-card-body"><span class="card-secret-label">Card ID</span><code class="card-uid">${escapeHtml(cardNumber)}</code>${uidLine}<p>Balance: <b>${money(card.balance)}</b></p>${secureToken}<button class="button" type="button" data-print-card>Print card details</button>${claimCode}</div></article>`;
   if (includeClaimCode) target.querySelector(".claim-code")?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function claimSlipMarkup(cardNumber, claimCode) {
+  return `<article class="batch-card claim-batch-slip"><span class="claim-batch-stripe" aria-hidden="true"></span><div class="claim-batch-body"><span class="claim-batch-tag">TAP FARE · CLAIM CODE</span><div class="claim-batch-id">CARD ID: <b>${escapeHtml(formatCardNumber(cardNumber))}</b></div><b class="claim-batch-code">${escapeHtml(formatClaimCode(claimCode))}</b><small>Give this code separately with the matching card.</small></div></article>`;
 }
 
 async function printClaimSlip(cardId, claimCode) {
   const sheet = document.createElement("section");
   sheet.className = "batch-print-sheet";
-  sheet.innerHTML = `<article class="batch-card claim-batch-slip"><span>TAP FARE · CARD CLAIM CODE</span><strong>${escapeHtml(formatCardNumber(cardId))}</strong><b>${escapeHtml(claimCode)}</b><small>Give this code separately with the matching card.</small></article>`;
+  sheet.innerHTML = claimSlipMarkup(cardId, claimCode);
   document.body.appendChild(sheet);
   try {
     await printBatchSheet(sheet);
@@ -432,13 +461,12 @@ async function printClaimSlip(cardId, claimCode) {
 }
 
 function renderIssuedCardBatch(cards, target) {
-  const cardSheets = cards.map((card) => (
-    `<article class="batch-card"><div><span>TAP FARE CARD</span><strong>${escapeHtml(formatCardNumber(card.card_number) || card.card_uid)}</strong><small>Card number</small><code>${escapeHtml(card.secure_token)}</code><small>Secure token · write to the card</small></div></article>`
-  )).join("");
-  const claimSlips = cards.map((card) => (
-    `<article class="batch-card claim-batch-slip"><span>TAP FARE · CARD CLAIM CODE</span><strong>${escapeHtml(formatCardNumber(card.card_number) || card.card_uid)}</strong><b>${escapeHtml(card.claim_code)}</b><small>Give this code separately with the matching card.</small></article>`
-  )).join("");
-  target.innerHTML = `<div class="batch-result-heading"><div><h3>${cards.length} cards ready for store stock</h3><p class="muted">Print the card details and claim-code slips as separate sheets. Match them by card number. Secure tokens and claim codes are shown once—print them now; reset a code if its slip is lost.</p></div><div class="batch-print-actions"><button class="button" type="button" data-batch-print="cards">Print card details</button><button class="button secondary" type="button" data-batch-print="codes">Print claim slips</button></div></div><div id="batch-print-status" class="result" aria-live="polite"></div><section id="batch-cards-sheet" class="batch-print-sheet"><h3>Card details · write each secure token to its card</h3>${cardSheets}</section><section id="batch-codes-sheet" class="batch-print-sheet"><h3>Claim codes · give each code separately</h3>${claimSlips}</section>`;
+  const cardSheets = cards.map((card) => {
+    const number = formatCardNumber(card.card_number) || card.card_uid;
+    return `<article class="batch-card"><div class="tapcard-set">${cardFrontMarkup(number)}${cardBackMarkup(number, card.claim_code)}</div><div class="batch-card-operator"><span>DESFire UID</span><code>${escapeHtml(card.card_uid)}</code><span>Secure token · write to the card</span><code>${escapeHtml(card.secure_token)}</code></div></article>`;
+  }).join("");
+  const claimSlips = cards.map((card) => claimSlipMarkup(card.card_number || card.card_uid, card.claim_code)).join("");
+  target.innerHTML = `<div class="batch-result-heading"><div><h3>${cards.length} cards ready for store stock</h3><p class="muted">Print the card details and claim-code slips as separate sheets. Match them by card ID. Secure tokens and claim codes are shown once—print them now; reset a code if its slip is lost.</p></div><div class="batch-print-actions"><button class="button" type="button" data-batch-print="cards">Print card details</button><button class="button secondary" type="button" data-batch-print="codes">Print claim slips</button></div></div><div id="batch-print-status" class="result" aria-live="polite"></div><section id="batch-cards-sheet" class="batch-print-sheet"><h3>Card details · write each secure token to its card</h3>${cardSheets}</section><section id="batch-codes-sheet" class="batch-print-sheet"><h3>Claim codes · give each code separately</h3>${claimSlips}</section>`;
 }
 
 function printCard(card) {
@@ -645,7 +673,7 @@ function renderCardInventory(data) {
         : "";
       return `<tr><td><strong>${escapeHtml(numberLabel)}</strong><br><small class="muted">${escapeHtml(card.card_id)}</small></td><td><span class="pill inventory-state">${escapeHtml(status)}</span></td><td>${escapeHtml(card.owner_name || "—")}</td><td>${money(card.balance)}</td><td>${escapeHtml(new Date(card.created_at).toLocaleDateString())}</td><td><div class="inventory-row-actions">${printAction}${codeAction}</div></td></tr>`;
     });
-    target.innerHTML = `<table><thead><tr><th>Card number</th><th>Status</th><th>Rider</th><th>Balance</th><th>Created</th><th>Actions</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+    target.innerHTML = `<table><thead><tr><th>Card ID</th><th>Status</th><th>Rider</th><th>Balance</th><th>Created</th><th>Actions</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
   }
   const first = data.total === 0 ? 0 : data.offset + 1;
   const last = Math.min(data.offset + data.cards.length, data.total);
@@ -708,9 +736,9 @@ function renderRiderCards(cards) {
   }
   target.innerHTML = cards.map((card) => {
     const numberLabel = formatCardNumber(card.card_number) || card.card_id;
-    const numberMarkup = numberLabel.split(/\s+/).map(escapeHtml).join("<wbr> ");
+    const numberMarkup = numberLabel.split("-").map(escapeHtml).join("<wbr>-");
     const visual = card.status === "active"
-      ? `<div class="rider-card-visual"><span class="rider-card-chip" aria-hidden="true"></span><span class="rider-card-uid-label">Card number</span><code class="rider-card-uid">${escapeHtml(numberLabel)}</code></div>`
+      ? `<div class="rider-card-visual">${cardFrontMarkup(numberLabel)}</div>`
       : `<div class="rider-card-visual is-inactive"><div class="card-state">${escapeHtml(card.status)}</div></div>`;
     const activity = card.recent_activity.length
       ? `<ul>${card.recent_activity.map((entry) => `<li><span>${escapeHtml(entry.kind)} · ${escapeHtml(entry.note || "")}</span><b>${Number(entry.amount) > 0 ? "+" : ""}${money(entry.amount)}</b></li>`).join("")}</ul>`
@@ -982,8 +1010,8 @@ $("#claim-card-form").addEventListener("submit", async (event) => {
   const formElement = event.currentTarget;
   const formData = new FormData(formElement);
   const cardNumber = cleanCardNumber(formData.get("card_number") || "");
-  if (!/^\d{16}$/.test(cardNumber)) {
-    showNotice($("#rider-account-status"), "Enter the 16-digit card number printed on the card.", "error");
+  if (!/^SC-[0-9A-F]{4}-[0-9A-F]{4}$/.test(cardNumber)) {
+    showNotice($("#rider-account-status"), "Enter the card ID printed on the card, like SC-2C5B-GDC4.", "error");
     return;
   }
   const payload = { card_number: cardNumber, claim_code: String(formData.get("claim_code") || "").trim() };

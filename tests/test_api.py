@@ -96,7 +96,7 @@ def test_account_registration_claims_card_and_hides_credentials(client):
     assert issued.status_code == 201
     card = issued.json()
     assert re.fullmatch(r"[0-9A-F]{8,20}", card["card_uid"])
-    assert re.fullmatch(r"\d{16}", card["card_number"])
+    assert re.fullmatch(r"SC-[0-9A-F]{4}-[0-9A-F]{4}", card["card_number"])
     assert len(card["secure_token"]) == 32
 
     registered = register_account(client)

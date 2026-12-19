@@ -14,7 +14,7 @@ $env:GOOGLE_CLIENT_ID = "your-web-oauth-client-id.apps.googleusercontent.com"
 uvicorn app.main:app --reload
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Riders create an email/password account, then link an operator-issued card using its short 16-digit card number and separate six-digit claim code. The rider page does not display staff sign-in; staff use `/staff` and must verify the operator key before cashier, driver, and operator tools are shown. API docs are available at `/docs`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Riders create an email/password account, then link an operator-issued card using its printed card ID (for example `SC-2C5B-GDC4`) and separate six-digit claim code. The rider page does not display staff sign-in; staff use `/staff` and must verify the operator key before cashier, driver, and operator tools are shown. API docs are available at `/docs`.
 
 Without `DATABASE_URL`, the local database is created at `data/fares.db`; set `DB_PATH` to change it. `OPERATOR_API_KEY` is required at every startup. Use a long, randomly generated value. New and existing card balances are limited to ₱5,000 for cashier loads.
 
@@ -26,10 +26,12 @@ The physical card is a MIFARE DESFire EV3 card. A browser cannot perform DESFire
 
 - **Card identity** is the DESFire UID (8–20 hex characters). It is captured once at issue time by tapping the blank card on the reader and typing the reported UID. The UID is the card's primary key and is what the driver's reader reports at every tap.
 - **Secure token** is a random 32-hex-character value written to the card. Only its hash is stored on the server; the reader presents the raw token at tap time and the server verifies it against the stored hash.
-- **Card number** is a short 16-digit, ATM-style number generated per card (for example `1234 5678 9012 3456`). It is the human-facing identifier: printed on the card, used by riders to link a card, and used by staff for inventory search, claim-code reset, and top-up. It never starts with a zero and is unique.
-- **Claim code** is a separate six-digit code shown once at issue, with a five-attempt lockout. Only its hash is stored.
+- **Card number (printed "CARD ID")** is a grouped `SC-XXXX-XXXX` identifier generated per card (for example `SC-2C5B-GDC4`). It is the human-facing identifier: printed on the card, used by riders to link a card, and used by staff for inventory search, claim-code reset, and top-up. It is unique.
+- **Claim code** is a separate six-digit code (shown grouped as `482 910`) shown once at issue, with a five-attempt lockout. Only its hash is stored.
 
-Legacy cards created before the DESFire migration are still accepted by their old `BUS-…` identifier, and are assigned a new 16-digit card number on startup.
+The physical card follows the TAP FARE design. The **front** is dark green with a lime `TAP FARE` wordmark beside a bus icon, an NFC-waves icon, the line "MIFARE DESFire EV3 · 13.56 MHz · AES-128", a masked card ID (`SC-2C5B •••• GDC4`), and "PHILIPPINES". The **back** is white with a green top stripe, the tap-on/tap-off and linking instructions, and a boxed field list — `CARD ID`, `CHIP: MF3D43 (DESFire EV3)`, and `CLAIM CODE` — above the footer "Contactless NFC smartcard only · Account-based transit pass". The card design is rendered in the app for issued cards, staff batch sheets, the rider wallet, and claim-code slips.
+
+Legacy cards created before the DESFire migration are still accepted by their old `BUS-…` identifier, and are assigned a new card ID on startup.
 
 ## Deploy a free demo on Render + Supabase
 
@@ -40,7 +42,7 @@ The root `render.yaml` configures a Render web service and prompts for `DATABASE
 3. In Render, choose **New → Blueprint**, connect the repository, and provide the environment values when prompted. Generate a new operator key for the hosted service; do not reuse a value shared in chat. To enable Google sign-in, also add `GOOGLE_CLIENT_ID` in the service's Environment settings.
 4. Wait for the deployment to become healthy, then open its Render URL followed by `/staff` and enter the hosted operator key in the staff portal.
 
-The hosted app creates its account, card, session, and ledger tables in PostgreSQL at startup. Existing prototype riders, balances, top-ups, and trips are migrated into the card and ledger tables; migrated cards receive a new 16-digit card number and need an operator-issued claim code before riders can link them. Local SQLite records are not automatically copied. The free Render service sleeps when idle and may take about a minute to wake; Supabase Free projects pause after a week without activity. Treat this as a pilot until backups, email verification, and per-staff accounts are configured.
+The hosted app creates its account, card, session, and ledger tables in PostgreSQL at startup. Existing prototype riders, balances, top-ups, and trips are migrated into the card and ledger tables; migrated cards receive a new card ID and need an operator-issued claim code before riders can link them. Local SQLite records are not automatically copied. The free Render service sleeps when idle and may take about a minute to wake; Supabase Free projects pause after a week without activity. Treat this as a pilot until backups, email verification, and per-staff accounts are configured.
 
 For an existing Supabase database, apply [`supabase/migrations/20261220000000_tap_on_tap_off.sql`](./supabase/migrations/20261220000000_tap_on_tap_off.sql) after the app has created its existing `cards` table. It preserves the app's `cards.id` and centavo-based balance schema, renames the prototype `trips` table to `legacy_trips`, and creates the GPS tap-event and passenger-ride tables. The app also applies the same schema during startup. Set optional fare variables on the host to override the defaults: `BASE_FARE_PHP=15.00`, `BASE_DISTANCE_KM=5.0`, `PER_KM_RATE_PHP=2.65`, `MAX_ROUTE_FARE_PHP=60.00`, and `MIN_ALLOWED_BALANCE_PHP=-20.00`.
 
@@ -48,9 +50,9 @@ For an existing Supabase database, apply [`supabase/migrations/20261220000000_ta
 
 - Rider email/password accounts with hashed passwords and hashed, HttpOnly-cookie session tokens.
 - Optional Google sign-in with verified ID-token, audience, and per-attempt nonce validation.
-- Operator-issued DESFire EV3 cards with a UID, a hashed secure token, and a short 16-digit card number; riders link cards with the card number and a separate six-digit claim code with a five-attempt lockout.
+- Operator-issued DESFire EV3 cards with a UID, a hashed secure token, and a printed `SC-XXXX-XXXX` card ID; riders link cards with the card ID and a separate six-digit claim code with a five-attempt lockout.
 - Staff can issue up to 100 store cards per batch and print card sheets separately from matching claim-code slips.
-- Staff can search and filter card inventory by card number, view stock/claimed/frozen/replaced states, print active cards, and reset claim codes for unclaimed stock.
+- Staff can search and filter card inventory by card ID, view stock/claimed/frozen/replaced states, print active cards, and reset claim codes for unclaimed stock.
 - Account-owned balance and ledger history, card freezing, and atomic reissue with balance transfer.
 - Cashier top-ups capped at ₱5,000 per card, with idempotency keys and append-only ledger entries.
 - Vehicle/route and flat-fare setup.
@@ -62,14 +64,14 @@ For an existing Supabase database, apply [`supabase/migrations/20261220000000_ta
 
 ## Rider and card workflow
 
-1. Staff sign in with `OPERATOR_API_KEY` and configure vehicles/routes. In the Card desk, tap a blank card on the DESFire reader to capture its UID. The app assigns a 16-digit card number, generates the secure token to write to the card, and shows a one-time six-digit claim code. Use Card inventory to check stock and find cards by card number.
-2. For store stock, generate a batch of up to 100 cards and print the card sheets and matching claim-code slips as separate sheets. Claim codes are shown once and only their hashes are stored; print the slips immediately, keep them separate from the cards, and pair each code by card number. If a slip is lost, reset the code for that unclaimed card.
+1. Staff sign in with `OPERATOR_API_KEY` and configure vehicles/routes. In the Card desk, tap a blank card on the DESFire reader to capture its UID. The app assigns a `SC-XXXX-XXXX` card ID, generates the secure token to write to the card, and shows a one-time six-digit claim code. Use Card inventory to check stock and find cards by card ID.
+2. For store stock, generate a batch of up to 100 cards and print the card sheets and matching claim-code slips as separate sheets. Claim codes are shown once and only their hashes are stored; print the slips immediately, keep them separate from the cards, and pair each code by card ID. If a slip is lost, reset the code for that unclaimed card.
 3. At the store, give the rider the physical card and its matching six-digit claim code. Never print the claim code on the card.
-4. The rider creates an account with email/password or signs in with Google, then enters the 16-digit card number and separate claim code to link the card.
-5. Cashiers load the card by its card number. The per-card balance cap is ₱5,000; all loads, fares, and card replacements update the centavo ledger in the same transaction as the balance.
+4. The rider creates an account with email/password or signs in with Google, then enters the card ID and separate claim code to link the card.
+5. Cashiers load the card by its card ID. The per-card balance cap is ₱5,000; all loads, fares, and card replacements update the centavo ledger in the same transaction as the balance.
 6. Riders can view recent activity, freeze/unfreeze a card, or reissue it. Reissue moves the full balance to the replacement and invalidates the old card's credentials.
 
-The app creates the account/card/session/ledger schema and migrates legacy local tables at startup. Existing prototype cards are assigned a new card number and need an operator to issue a fresh claim code before they can be linked.
+The app creates the account/card/session/ledger schema and migrates legacy local tables at startup. Existing prototype cards are assigned a new card ID and need an operator to issue a fresh claim code before they can be linked.
 
 ## Tap-on / tap-off
 
@@ -89,8 +91,8 @@ Fares use straight-line Haversine distance between the tap-on and tap-off GPS co
 - Keep one conductor device on a run: local tap-on state is not shared between phones, so another device cannot infer which passengers are already onboard.
 - Email/password accounts do not have email verification or login rate limiting; add both before a wider public launch.
 - Offline queues and device rosters are best-effort local storage. A freeze takes effect at the server immediately but cannot stop an offline reader until its next sync.
-- Keep the claim code separate from the card number; never print or issue them together.
-- Existing prototype cards are migrated with their balances and history and assigned a new card number. Operators should reissue their claim codes before riders link them.
+- Keep the claim code separate from the card ID; never print or issue them together.
+- Existing prototype cards are migrated with their balances and history and assigned a new card ID. Operators should reissue their claim codes before riders link them.
 - GPS access requires HTTPS or `localhost` and device permission. Haversine distance may be shorter than the road route, so validate the fare formula with real local trips before live use.
 - The summary's “today” totals use UTC dates.
 
