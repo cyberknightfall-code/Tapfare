@@ -15,6 +15,7 @@ let claimScanner = null;
 let claimScannerRunning = false;
 let audioContext = null;
 let roster = storage.get("tap-roster", []);
+let baseFare = storage.get("tap-base-fare", "");
 let queue = storage.get("tap-trip-queue", []);
 let tapQueue = storage.get("tap-event-queue", []);
 let openTapRides = storage.get("tap-open-rides", {});
@@ -32,6 +33,154 @@ let topupFingerprint = "";
 let topupIdempotencyKey = "";
 let inventoryOffset = 0;
 const INVENTORY_PAGE_SIZE = 20;
+const RIDER_VIEWS = ["home", "qr", "activity", "profile"];
+const RIDER_ACTIVITY_PAGE = 20;
+let activeRiderView = "home";
+let riderAccount = null;
+let riderActivityEntries = [];
+let riderActivityTotal = 0;
+
+function showRiderView(name, options = {}) {
+  const view = RIDER_VIEWS.includes(name) ? name : "home";
+  activeRiderView = view;
+  document.querySelectorAll("[data-rider-view]").forEach((section) => {
+    section.hidden = section.dataset.riderView !== view;
+  });
+  document.querySelectorAll("#rider-bottom-nav [data-rider-tab]").forEach((tab) => {
+    if (tab.dataset.riderTab === view) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  });
+  document.querySelectorAll("[data-rider-view-link]").forEach((link) => {
+    link.classList.toggle(
+      "is-active",
+      link.dataset.riderViewLink === view && !link.hasAttribute("data-open-claim")
+    );
+  });
+  closeNotifications();
+  if (options.openClaim) $("#claim-card-disclosure").open = true;
+  if (view === "activity") void loadRiderActivity();
+  if (view === "profile") renderRiderProfile();
+  if (!options.silent) window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function activityLabel(kind) {
+  return {
+    load: "Top-up",
+    fare: "Fare",
+    refund: "Refund",
+    transfer_out: "Transfer out",
+    transfer_in: "Transfer in"
+  }[kind] || kind;
+}
+
+function formatActivityTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function renderActivityList(target, entries, emptyMessage = "No activity yet.") {
+  if (!entries.length) {
+    target.innerHTML = `<p class="muted">${escapeHtml(emptyMessage)}</p>`;
+    return;
+  }
+  target.innerHTML = `<ul class="activity-list">${entries.map((entry) => {
+    const positive = Number(entry.amount) > 0;
+    const note = entry.note ? ` · ${escapeHtml(entry.note)}` : "";
+    return `<li><span class="activity-icon ${positive ? "credit" : "debit"}" aria-hidden="true">${positive ? "+" : "−"}</span><div class="activity-copy"><b>${escapeHtml(activityLabel(entry.kind))}</b><small>${escapeHtml(entry.card_id || "")}${note}</small></div><div class="activity-meta"><b class="${positive ? "credit" : "debit"}">${positive ? "+" : ""}${money(entry.amount)}</b><small>${escapeHtml(formatActivityTime(entry.created_at))}</small></div></li>`;
+  }).join("")}</ul>`;
+}
+
+function riderActivityPreview(cards) {
+  return cards
+    .flatMap((card) => card.recent_activity.map((entry) => ({ ...entry, card_id: card.card_id })))
+    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+    .slice(0, 4);
+}
+
+function updateActivityMore() {
+  $("#rider-activity-more").hidden = riderActivityEntries.length >= riderActivityTotal;
+}
+
+async function loadRiderActivity({ append = false } = {}) {
+  const target = $("#rider-activity");
+  const button = $("#rider-activity-more");
+  const offset = append ? riderActivityEntries.length : 0;
+  if (!append) target.innerHTML = '<p class="muted">Loading activity…</p>';
+  button.disabled = true;
+  try {
+    const data = await request(`/api/cards/activity?limit=${RIDER_ACTIVITY_PAGE}&offset=${offset}`);
+    riderActivityEntries = append ? riderActivityEntries.concat(data.entries) : data.entries;
+    riderActivityTotal = data.total;
+    renderActivityList(target, riderActivityEntries, "No activity yet. Top-ups and fares will appear here.");
+    updateActivityMore();
+  } catch (error) {
+    target.innerHTML = `<p class="muted">Could not load activity: ${escapeHtml(error.message)}</p>`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function notificationsFor(cards) {
+  const items = [];
+  cards
+    .filter((card) => card.status === "frozen")
+    .forEach((card) => items.push({ title: `Card frozen · ${card.card_id}`, note: "Scanning is paused until you unfreeze it.", at: null }));
+  riderActivityPreview(cards).forEach((entry) => {
+    const note = entry.note ? ` · ${entry.note}` : "";
+    items.push({ title: activityLabel(entry.kind), note: `${entry.card_id} · ${money(entry.amount)}${note}`, at: entry.created_at });
+  });
+  return items;
+}
+
+function renderRiderNotifications() {
+  const panel = $("#rider-notifications-panel");
+  if (!riderAccount) {
+    panel.innerHTML = '<p class="muted">Nothing to show yet.</p>';
+    return;
+  }
+  const items = notificationsFor(riderAccount.cards).slice(0, 6);
+  panel.innerHTML = items.length
+    ? items.map((item) => `<div class="notification-item"><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.note)}</small>${item.at ? `<time>${escapeHtml(formatActivityTime(item.at))}</time>` : ""}</div>`).join("")
+    : '<p class="muted">No notifications yet.</p>';
+}
+
+function notificationsNewest(cards) {
+  return riderActivityPreview(cards).reduce((max, entry) => Math.max(max, new Date(entry.created_at).getTime() || 0), 0);
+}
+
+function updateNotificationsDot(cards) {
+  const seen = Number(localStorage.getItem("tap-rider-notif-seen") || 0);
+  const hasUnread = notificationsNewest(cards) > seen;
+  const hasAlert = cards.some((card) => card.status === "frozen");
+  $("#rider-notifications-dot").hidden = !(hasUnread || hasAlert);
+}
+
+function closeNotifications() {
+  $("#rider-notifications-panel").hidden = true;
+  $("#rider-notifications").setAttribute("aria-expanded", "false");
+}
+
+function renderRiderProfile() {
+  if (!riderAccount) return;
+  const { user, cards } = riderAccount;
+  const activeCards = cards.filter((card) => card.status === "active");
+  const totalBalance = activeCards.reduce((total, card) => total + Math.round(Number(card.balance) * 100), 0) / 100;
+  const name = user.full_name || "";
+  $("#rider-profile-name").textContent = name;
+  $("#rider-profile-email").textContent = user.email;
+  $("#rider-profile-initial").textContent = (name.trim().charAt(0) || "?").toUpperCase();
+  $("#rider-profile-balance").textContent = money(totalBalance);
+  $("#rider-profile-cards").textContent = activeCards.length;
+  const hasPassword = user.has_password !== false;
+  $("#rider-password-hint").textContent = hasPassword
+    ? "Update the password you use to sign in."
+    : "You signed in with Google. Set a password so you can also sign in with your email.";
+  const currentField = $("#rider-current-password").closest(".rider-field");
+  currentField.hidden = !hasPassword;
+  $("#rider-current-password").required = hasPassword;
+}
+
 
 function setRiderAuthMode(mode) {
   const registering = mode === "register";
@@ -71,7 +220,10 @@ async function request(url, options = {}, protectedRoute = false) {
 }
 
 function setQueueCount() {
-  $("#queue-count").textContent = `${queue.length + tapQueue.length} pending sync`;
+  const pending = queue.length + tapQueue.length;
+  const chip = $("#queue-count");
+  chip.textContent = `${pending} pending sync`;
+  chip.classList.toggle("has-pending", pending > 0);
   storage.set("tap-trip-queue", queue);
   storage.set("tap-event-queue", tapQueue);
 }
@@ -108,10 +260,17 @@ function playTones(frequencies) {
   });
 }
 
-function showScanFeedback(type, message) {
+function showScanFeedback(type, title, meta = "", note = "") {
   const result = $("#driver-result");
-  result.className = `scan-result ${type}`;
-  result.textContent = message;
+  result.className = `driver-tap ${type}`;
+  const icon = type === "tap-on" || type === "tap-off" ? "✓" : type === "tap-invalid" ? "!" : "•";
+  result.innerHTML = `
+    <span class="driver-tap-icon" aria-hidden="true">${icon}</span>
+    <div class="driver-tap-copy">
+      <b>${escapeHtml(title)}</b>
+      ${meta ? `<small>${escapeHtml(meta)}</small>` : ""}
+      ${note ? `<small>${escapeHtml(note)}</small>` : ""}
+    </div>`;
 }
 
 function invalidateScan(message) {
@@ -136,9 +295,10 @@ function updateLocalRide(event, isOpen) {
 }
 
 function updateActiveTripLabel() {
-  $("#active-trip-label").textContent = activeBusId && activeBusTripId
-    ? `Bus ${activeBusId} · trip ${activeBusTripId.slice(0, 8)}`
-    : "Select a bus to start a trip.";
+  const vehicle = vehicles.find((item) => item.plate_number === activeBusId);
+  $("#driver-route-title").textContent = activeBusId
+    ? `${activeBusId}${vehicle ? ` · ${vehicle.route_name}` : ""}`
+    : "Select a bus to start";
   $("#end-trip").disabled = !activeBusId || tripTransitioning;
 }
 
@@ -184,7 +344,9 @@ function recordScan(pass) {
   setQueueCount();
   showScanFeedback(
     isTapOn ? "tap-on" : "tap-off",
-    `${isTapOn ? "TAP ON" : "TAP OFF"} · ${card.full_name} · ${latestGps ? "GPS attached" : "GPS unavailable; base fare will apply"} · syncing…`
+    isTapOn ? `TAP ON${baseFare ? ` · ${money(baseFare)} Base` : ""}` : "TAP OFF · syncing…",
+    `Card: ${cardId} · Active`,
+    isTapOn ? "Beep · Boarded" : "Beep · Alighting"
   );
   playTones(isTapOn ? [880] : [660, 990]);
   if (navigator.vibrate) navigator.vibrate(isTapOn ? 70 : [70, 60, 70]);
@@ -223,7 +385,9 @@ async function flushTapEvents() {
         const warning = result.low_balance ? " · LOW BALANCE / CARD BLOCKED" : "";
         showScanFeedback(
           "tap-off",
-          `TAP OFF · fare ${money(result.fare_amount)} · balance ${money(result.balance)}${warning}`
+          `TAP OFF · ${money(result.fare_amount)} fare`,
+          `Card: ${event.card_id} · Balance ${money(result.balance)}${warning}`,
+          "Beep · Alighted"
         );
       } else if (["invalid_pass", "inactive_card", "event_id_conflict"].includes(result.status)) {
         invalidateScan(`Tap not accepted: ${result.status.replaceAll("_", " ")}.`);
@@ -365,19 +529,22 @@ function renderVehicleOptions() {
 
 function startGpsTracking() {
   const status = $("#gps-status");
+  status.classList.remove("is-locked");
   if (!navigator.geolocation) {
-    status.textContent = "GPS is not available in this browser.";
+    status.textContent = "GPS not available";
     return;
   }
   if (gpsWatchId !== null) return;
-  status.textContent = "Waiting for GPS location…";
+  status.textContent = "Locating…";
   gpsWatchId = navigator.geolocation.watchPosition(
     (position) => {
       latestGps = { lat: position.coords.latitude, lng: position.coords.longitude };
-      status.textContent = `GPS ready · accuracy ±${Math.round(position.coords.accuracy)} m`;
+      status.classList.add("is-locked");
+      status.textContent = `GPS Locked · ${Math.round(position.coords.accuracy)} m`;
     },
-    (error) => {
-      status.textContent = `GPS unavailable: ${error.message}`;
+    () => {
+      status.classList.remove("is-locked");
+      status.textContent = "GPS unavailable";
       latestGps = null;
     },
     { enableHighAccuracy: true, maximumAge: 10000 }
@@ -526,10 +693,14 @@ async function restoreStaffAccess() {
   }
 }
 
+const ICON_PRINT = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V4h12v5"></path><path d="M6 18H4v-6h16v6h-2"></path><rect x="6" y="14" width="12" height="7" rx="1.4"></rect></svg>';
+const ICON_FREEZE = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9"></path></svg>';
+const ICON_REISSUE = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-1 4"></path><path d="M20 5v6h-6"></path></svg>';
+
 function renderRiderCards(cards) {
   const target = $("#rider-cards");
   if (!cards.length) {
-    target.innerHTML = '<p class="muted">You do not have a linked card yet. Use the claim form above.</p>';
+    target.innerHTML = '<p class="muted">You do not have a linked card yet. Use the link form below.</p>';
     return;
   }
   target.innerHTML = cards.map((card) => {
@@ -538,18 +709,18 @@ function renderRiderCards(cards) {
     const cardIdSuffix = card.card_id.slice(cardIdPrefix.length);
     const cardIdMarkup = `${escapeHtml(cardIdPrefix)}${(cardIdSuffix.match(/.{1,4}/g) || []).map(escapeHtml).join("<wbr>")}`;
     const qr = card.status === "active"
-      ? `<img alt="QR pass for card ${escapeHtml(card.card_id)}" src="/api/cards/${encodeURIComponent(card.card_id)}/qr">`
-      : `<div class="card-state">${escapeHtml(card.status)}</div>`;
+      ? `<div class="qr-frame"><span class="qr-corner tl"></span><span class="qr-corner tr"></span><span class="qr-corner bl"></span><span class="qr-corner br"></span><img alt="QR pass for card ${escapeHtml(card.card_id)}" src="/api/cards/${encodeURIComponent(card.card_id)}/qr"></div>`
+      : `<div class="qr-frame is-inactive"><div class="card-state">${escapeHtml(card.status)}</div></div>`;
     const activity = card.recent_activity.length
       ? `<ul>${card.recent_activity.map((entry) => `<li><span>${escapeHtml(entry.kind)} · ${escapeHtml(entry.note || "")}</span><b>${Number(entry.amount) > 0 ? "+" : ""}${money(entry.amount)}</b></li>`).join("")}</ul>`
       : '<p class="muted">No activity yet.</p>';
     const printAction = card.status === "active"
-      ? `<button class="button secondary" type="button" data-card-action="print" data-card-id="${escapeHtml(card.card_id)}">Print QR</button>`
+      ? `<button class="button secondary" type="button" data-card-action="print" data-card-id="${escapeHtml(card.card_id)}">${ICON_PRINT}Print QR</button>`
       : "";
     const cardActions = card.status === "replaced"
       ? ""
-      : `${printAction}<button class="button secondary" type="button" data-card-action="freeze" data-card-id="${escapeHtml(card.card_id)}">${card.status === "frozen" ? "Unfreeze" : "Freeze"} card</button><button class="button secondary" type="button" data-card-action="reissue" data-card-id="${escapeHtml(card.card_id)}">Reissue card</button>`;
-    return `<article class="rider-card">${qr}<div class="rider-card-info"><div class="rider-card-title"><div><span class="card-label">TAP FARE CARD</span><h3>${cardIdMarkup}</h3></div><span class="pill">${escapeHtml(card.status)}</span></div><div class="card-balance"><span>Available balance</span><strong>${money(card.balance)}</strong></div><div class="card-actions">${cardActions}</div><h4>Recent activity</h4>${activity}</div></article>`;
+      : `${printAction}<button class="button secondary" type="button" data-card-action="freeze" data-card-id="${escapeHtml(card.card_id)}">${ICON_FREEZE}${card.status === "frozen" ? "Unfreeze" : "Freeze"}</button><button class="button secondary" type="button" data-card-action="reissue" data-card-id="${escapeHtml(card.card_id)}">${ICON_REISSUE}Reissue</button>`;
+    return `<article class="rider-card">${qr}<div class="rider-card-info"><div class="rider-card-title"><div><span class="card-label">TAP FARE CARD</span><h3>${cardIdMarkup}</h3></div><span class="pill">${escapeHtml(card.status)}</span></div><div class="card-balance"><span>Balance</span><strong>${money(card.balance)}</strong></div><div class="card-actions">${cardActions}</div><h4>Recent activity</h4>${activity}</div></article>`;
   }).join("");
 }
 
@@ -557,6 +728,7 @@ async function refreshRiderAccount() {
   const data = await request("/api/cards/mine");
   const activeCards = data.cards.filter((card) => card.status === "active");
   const totalBalance = activeCards.reduce((total, card) => total + Math.round(Number(card.balance) * 100), 0) / 100;
+  riderAccount = data;
   $("#public-hero").hidden = true;
   $("#rider-auth").hidden = true;
   $("#rider-account").hidden = false;
@@ -565,7 +737,12 @@ async function refreshRiderAccount() {
   $("#rider-total-balance").textContent = money(totalBalance);
   $("#rider-card-count").textContent = `Across ${activeCards.length} active card${activeCards.length === 1 ? "" : "s"}`;
   $("#claim-card-disclosure").open = data.cards.length === 0;
+  $("#rider-home-empty").hidden = data.cards.length > 0;
   renderRiderCards(data.cards);
+  renderActivityList($("#rider-recent-activity"), riderActivityPreview(data.cards));
+  renderRiderNotifications();
+  updateNotificationsDot(data.cards);
+  showRiderView(activeRiderView, { silent: true });
   return data;
 }
 
@@ -719,7 +896,8 @@ $("#staff-sign-out").addEventListener("click", async () => {
   if (gpsWatchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(gpsWatchId);
   gpsWatchId = null;
   latestGps = null;
-  $("#gps-status").textContent = "GPS not started.";
+  $("#gps-status").textContent = "GPS not started";
+  $("#gps-status").classList.remove("is-locked");
   localStorage.removeItem("operatorKey");
   sessionStorage.removeItem("operatorKey");
   $("#staff-key").value = "";
@@ -801,6 +979,10 @@ $("#rider-sign-out").addEventListener("click", async () => {
     $("#rider-auth").hidden = false;
     $("#rider-cards").innerHTML = "";
     $("#rider-account-email").textContent = "";
+    riderAccount = null;
+    riderActivityEntries = [];
+    riderActivityTotal = 0;
+    showRiderView("home", { silent: true });
     setRiderAuthMode("login");
     showNotice($("#rider-auth-status"), "Signed out.");
   } catch (error) {
@@ -816,15 +998,97 @@ $("#claim-card-form").addEventListener("submit", async (event) => {
     await request("/api/cards/claim", { method: "POST", body: JSON.stringify(payload) });
     formElement.reset();
     await refreshRiderAccount();
-    showNotice($("#rider-auth-status"), "Card linked to your account.");
+    showNotice($("#rider-account-status"), "Card linked to your account.");
   } catch (error) {
-    showNotice($("#rider-auth-status"), error.message, "error");
+    showNotice($("#rider-account-status"), error.message, "error");
   }
+});
+
+document.querySelectorAll("#rider-bottom-nav [data-rider-tab]").forEach((tab) => {
+  tab.addEventListener("click", (event) => {
+    event.preventDefault();
+    showRiderView(tab.dataset.riderTab);
+  });
+});
+
+document.querySelectorAll("[data-rider-view-link]").forEach((link) => {
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    showRiderView(link.dataset.riderViewLink, { openClaim: link.hasAttribute("data-open-claim") });
+  });
+});
+
+$("#rider-notifications").addEventListener("click", () => {
+  const panel = $("#rider-notifications-panel");
+  if (panel.hidden) {
+    renderRiderNotifications();
+    panel.hidden = false;
+    $("#rider-notifications").setAttribute("aria-expanded", "true");
+    localStorage.setItem("tap-rider-notif-seen", String(Date.now()));
+    $("#rider-notifications-dot").hidden = true;
+  } else {
+    closeNotifications();
+  }
+});
+
+document.addEventListener("click", (event) => {
+  if ($("#rider-notifications-panel").hidden) return;
+  if (event.target.closest("#rider-notifications-panel") || event.target.closest("#rider-notifications")) return;
+  closeNotifications();
+});
+
+let forgotGooglePanelHidden = null;
+$("#rider-forgot-password").addEventListener("click", () => {
+  const googlePanel = $("#google-auth-panel");
+  forgotGooglePanelHidden = googlePanel.hidden;
+  $("#rider-auth-tabs").hidden = true;
+  $(".auth-panels").hidden = true;
+  $(".auth-divider").hidden = true;
+  $(".rider-auth-footer").hidden = true;
+  googlePanel.hidden = true;
+  $("#rider-forgot-panel").hidden = false;
+});
+
+$("#rider-forgot-close").addEventListener("click", () => {
+  setRiderAuthMode("login");
+  $("#rider-auth-tabs").hidden = false;
+  $(".auth-panels").hidden = false;
+  $(".auth-divider").hidden = false;
+  $(".rider-auth-footer").hidden = false;
+  if (forgotGooglePanelHidden === false) $("#google-auth-panel").hidden = false;
+  $("#rider-forgot-panel").hidden = true;
+});
+
+$("#rider-password-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const formElement = event.currentTarget;
+  const payload = Object.fromEntries(new FormData(formElement));
+  if (!payload.new_password) {
+    showNotice($("#rider-profile-status"), "Enter a new password.", "error");
+    return;
+  }
+  if (!payload.current_password) delete payload.current_password;
+  const button = formElement.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    await request("/api/auth/password", { method: "POST", body: JSON.stringify(payload) });
+    formElement.reset();
+    await refreshRiderAccount();
+    showNotice($("#rider-profile-status"), "Password updated.");
+  } catch (error) {
+    showNotice($("#rider-profile-status"), error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#rider-activity-more").addEventListener("click", () => {
+  void loadRiderActivity({ append: true });
 });
 
 $("#start-claim-camera").addEventListener("click", async () => {
   if (!window.Html5Qrcode) {
-    showNotice($("#rider-auth-status"), "QR scanner library did not load. Enter the QR token manually.", "error");
+    showNotice($("#rider-account-status"), "QR scanner library did not load. Enter the QR token manually.", "error");
     return;
   }
   if (!claimScanner) claimScanner = new Html5Qrcode("claim-reader");
@@ -841,9 +1105,9 @@ $("#start-claim-camera").addEventListener("click", async () => {
         $("#claim-reader").hidden = true;
         $("#start-claim-camera").hidden = false;
         $("#stop-claim-camera").hidden = true;
-        showNotice($("#rider-auth-status"), "Card QR scanned. Enter the separate claim code to continue.");
+        showNotice($("#rider-account-status"), "Card QR scanned. Enter the separate claim code to continue.");
       } catch (error) {
-        showNotice($("#rider-auth-status"), error.message, "error");
+        showNotice($("#rider-account-status"), error.message, "error");
       }
     }, () => {});
     claimScannerRunning = true;
@@ -851,7 +1115,7 @@ $("#start-claim-camera").addEventListener("click", async () => {
     $("#stop-claim-camera").hidden = false;
   } catch (error) {
     $("#claim-reader").hidden = true;
-    showNotice($("#rider-auth-status"), `Camera unavailable: ${error.message}`, "error");
+    showNotice($("#rider-account-status"), `Camera unavailable: ${error.message}`, "error");
   }
 });
 
@@ -878,13 +1142,13 @@ $("#rider-cards").addEventListener("click", async (event) => {
     const response = await request(`/api/cards/${encodeURIComponent(cardId)}/${action}`, { method: "POST" });
     await refreshRiderAccount();
     if (action === "reissue") {
-      showNotice($("#rider-auth-status"), `Replacement card ${response.card_id} created. Print its new QR.`);
+      showNotice($("#rider-account-status"), `Replacement card ${response.card_id} created. Print its new QR.`);
     } else {
-      showNotice($("#rider-auth-status"), `Card is now ${response.status}.`);
+      showNotice($("#rider-account-status"), `Card is now ${response.status}.`);
     }
   } catch (error) {
     button.disabled = false;
-    showNotice($("#rider-auth-status"), error.message, "error");
+    showNotice($("#rider-account-status"), error.message, "error");
   }
 });
 
@@ -1095,6 +1359,10 @@ $("#download-roster").addEventListener("click", async () => {
     const data = await request("/api/offline-sync/riders", {}, true);
     roster = data.riders;
     storage.set("tap-roster", roster);
+    if (data.base_fare) {
+      baseFare = data.base_fare;
+      storage.set("tap-base-fare", baseFare);
+    }
     $("#offline-info").textContent = `Downloaded ${roster.length} active cards at ${new Date(data.downloaded_at).toLocaleTimeString()}. Roster is saved on this device.`;
   } catch (error) {
     $("#offline-info").textContent = error.message;
@@ -1200,6 +1468,34 @@ $("#stop-camera").addEventListener("click", async () => {
   scannerRunning = false;
   $("#start-camera").hidden = false;
   $("#stop-camera").hidden = true;
+});
+
+$("#manual-entry-toggle").addEventListener("click", () => {
+  const form = $("#manual-entry-form");
+  const open = form.hidden;
+  form.hidden = !open;
+  $("#manual-entry-toggle").setAttribute("aria-expanded", String(open));
+  if (open) $("#manual-entry-input").focus();
+});
+
+$("#manual-entry-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const input = $("#manual-entry-input");
+  const value = input.value.trim();
+  if (!value) return;
+  let pass;
+  try {
+    pass = parsePass(value);
+  } catch {
+    const cardId = value.toUpperCase();
+    const card = roster.find((item) => (item.card_id || item.card_code || "").toUpperCase() === cardId);
+    if (!card) {
+      invalidateScan("INVALID · card is not in the downloaded active-card list.");
+      return;
+    }
+    pass = { card_id: card.card_id, qr_token: card.qr_token };
+  }
+  if (recordScan(pass)) input.value = "";
 });
 
 $("#refresh-admin").addEventListener("click", async () => {

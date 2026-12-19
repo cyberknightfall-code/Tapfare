@@ -414,6 +414,10 @@ def _init_db() -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS rider_accounts_google_sub_idx "
             "ON rider_accounts(google_sub)"
         )
+        if "password_set" not in _table_columns(db, "rider_accounts"):
+            db.execute(
+                "ALTER TABLE rider_accounts ADD COLUMN password_set INTEGER NOT NULL DEFAULT 1"
+            )
         if db.postgres:
             db.execute("ALTER TABLE cards DROP CONSTRAINT IF EXISTS cards_balance_cents_check")
         else:
@@ -553,6 +557,11 @@ class RiderLogin(BaseModel):
     password: str = Field(min_length=8, max_length=128)
 
 
+class PasswordChange(BaseModel):
+    current_password: str | None = Field(default=None, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class GoogleLoginRequest(BaseModel):
     credential: str = Field(min_length=1, max_length=10000)
 
@@ -681,23 +690,28 @@ def _set_rider_cookie(response: Response, request: Request, token: str) -> None:
     )
 
 
-def _rider_from_request(request: Request) -> dict[str, str] | None:
+def _rider_from_request(request: Request) -> dict[str, object] | None:
     token = request.cookies.get("rider_session", "")
     if not token:
         return None
     with _connect() as db:
         account = db.execute(
-            "SELECT a.id, a.email, a.full_name FROM rider_sessions s "
+            "SELECT a.id, a.email, a.full_name, a.password_set FROM rider_sessions s "
             "JOIN rider_accounts a ON a.id = s.user_id "
             "WHERE s.token_hash = ? AND s.expires_at > ?",
             (_hash_session_token(token), _db_timestamp(db, datetime.now(timezone.utc))),
         ).fetchone()
     if account is None:
         return None
-    return {"id": account["id"], "email": account["email"], "full_name": account["full_name"]}
+    return {
+        "id": account["id"],
+        "email": account["email"],
+        "full_name": account["full_name"],
+        "has_password": bool(account["password_set"]),
+    }
 
 
-def require_rider(request: Request) -> dict[str, str]:
+def require_rider(request: Request) -> dict[str, object]:
     user = _rider_from_request(request)
     if user is None:
         raise HTTPException(status_code=401, detail="Sign in to your rider account")
@@ -929,8 +943,8 @@ def login_with_google(
                     password_hash = _hash_secret(secrets.token_urlsafe(48))
                     db.execute(
                         "INSERT INTO rider_accounts "
-                        "(id, email, full_name, password_hash, google_sub, created_at) "
-                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        "(id, email, full_name, password_hash, google_sub, password_set, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, 0, ?)",
                         (
                             user_id,
                             email,
@@ -993,6 +1007,30 @@ def rider_session_status(request: Request, response: Response) -> dict[str, obje
     response.headers["Cache-Control"] = "no-store"
     user = _rider_from_request(request)
     return {"authenticated": user is not None, "user": user}
+
+
+@app.post("/api/auth/password")
+def change_password(payload: PasswordChange, user: dict[str, object] = Rider) -> dict[str, str]:
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        account = db.execute(
+            "SELECT id, password_hash, password_set FROM rider_accounts WHERE id = ?"
+            + _lock_clause(db),
+            (user["id"],),
+        ).fetchone()
+        if account is None:
+            raise HTTPException(status_code=404, detail="Account not found")
+        if account["password_set"] and not (
+            payload.current_password
+            and _verify_secret(payload.current_password, account["password_hash"])
+        ):
+            raise HTTPException(status_code=401, detail="Current password is incorrect")
+        db.execute(
+            "UPDATE rider_accounts SET password_hash = ?, password_set = 1 WHERE id = ?",
+            (_hash_secret(payload.new_password), user["id"]),
+        )
+        db.commit()
+    return {"status": "password updated"}
 
 
 @app.get("/api/operator/cards", dependencies=[Operator])
@@ -1189,6 +1227,43 @@ def list_my_cards(response: Response, user: dict[str, str] = Rider) -> dict[str,
     return {"user": user, "cards": result_cards}
 
 
+@app.get("/api/cards/activity")
+def list_my_activity(
+    response: Response,
+    user: dict[str, object] = Rider,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    with _connect() as db:
+        total = db.execute(
+            "SELECT COUNT(*) AS total FROM ledger_entries l "
+            "JOIN cards c ON c.id = l.card_id WHERE c.user_id = ?",
+            (user["id"],),
+        ).fetchone()["total"]
+        rows = db.execute(
+            "SELECT l.card_id, l.amount_cents, l.kind, l.note, l.created_at "
+            "FROM ledger_entries l JOIN cards c ON c.id = l.card_id "
+            "WHERE c.user_id = ? ORDER BY l.created_at DESC, l.id DESC LIMIT ? OFFSET ?",
+            (user["id"], limit, offset),
+        ).fetchall()
+    return {
+        "entries": [
+            {
+                "card_id": row["card_id"],
+                "amount": _cents_to_money(row["amount_cents"]),
+                "kind": row["kind"],
+                "note": row["note"],
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 @app.post("/api/cards/{card_id}/freeze")
 def toggle_card_freeze(card_id: str, user: dict[str, str] = Rider) -> dict[str, object]:
     with _connect() as db:
@@ -1368,6 +1443,7 @@ def offline_rider_roster(response: Response) -> dict[str, object]:
         ).fetchall()
     return {
         "downloaded_at": datetime.now(timezone.utc).isoformat(),
+        "base_fare": f"{BASE_FARE_PHP:.2f}",
         "riders": [
             {
                 "full_name": row["full_name"] or "Unclaimed card",
