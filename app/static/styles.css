@@ -728,3 +728,476 @@ tbody tr:hover{background:#f7faf8}
   .route-performance-row{grid-template-columns:minmax(0,1fr) auto}
   .route-performance-bar{grid-column:1/-1;grid-row:2}
 }
+
+/* Rider wallet app layout */
+body.rider-mode{
+  background:#f6f8f7;
+  color:#18332e;
+}
+body.rider-mode main{
+  max-width:660px;
+  padding:24px 18px 48px;
+}
+body.rider-mode .wallet-hero{
+  min-height:300px;
+  margin:0;
+  padding:25px 28px 86px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:flex-start;
+  gap:28px;
+  border:0;
+  border-radius:22px;
+  background:linear-gradient(155deg,#0b352e 0%,#104c3f 58%,#206348 100%);
+  box-shadow:none;
+  text-align:center;
+}
+.rider-brand{
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  color:#fff;
+  font-size:14px;
+  font-weight:800;
+  letter-spacing:.1px;
+  text-decoration:none;
+}
+.rider-brand b{color:#d9f36a}
+.rider-brand-icon{
+  width:22px;
+  height:22px;
+  display:grid;
+  place-items:center;
+  border-radius:6px;
+  background:#d9f36a;
+  color:#153d32;
+  font-size:14px;
+}
+.rider-brand-icon svg{display:block}
+.wallet-hero-copy{
+  max-width:unset;
+  text-align:center;
+}
+body.rider-mode .wallet-hero h1{
+  margin:0;
+  font-size:clamp(28px,7vw,36px);
+  line-height:1.15;
+  letter-spacing:-1px;
+}
+body.rider-mode .wallet-hero-copy>p:not(.eyebrow){
+  margin:9px 0 0;
+  color:#cfdfd8;
+  font-size:13px;
+}
+body.rider-mode .wallet-hero .eyebrow,
+body.rider-mode .hero-wallet-art,
+body.rider-mode .wallet-hero .button{
+  display:none;
+}
+body.rider-mode .wallet-shell{
+  position:relative;
+  z-index:1;
+  max-width:460px;
+  margin:-61px auto 24px;
+  padding:22px;
+  overflow:visible;
+  border:1px solid #e6ece9;
+  border-radius:22px;
+  background:#fff;
+  box-shadow:0 12px 30px rgba(16,54,43,.12);
+}
+body.rider-mode #public-hero[hidden]+#rider-portal{
+  margin-top:0;
+}
+body.rider-mode .session-loading{
+  min-height:110px;
+  border:0;
+  background:#f8faf9;
+}
+.rider-auth-card{
+  display:flex;
+  flex-direction:column;
+  gap:13px;
+}
+.google-auth-panel{
+  align-self:stretch;
+  min-height:42px;
+  padding:2px;
+  overflow:hidden;
+  border:1px solid #dfe5e2;
+  border-radius:8px;
+  background:#fff;
+}
+.google-auth-panel #google-signin-button{
+  display:flex;
+  justify-content:center;
+  min-height:42px;
+}
+.google-auth-panel #google-auth-message{
+  margin:5px 0 0;
+  text-align:center;
+}
+#google-auth-panel[hidden]+.auth-divider{display:none}
+.auth-divider{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  color:#8a9893;
+  font-size:10px;
+}
+.auth-divider:before,.auth-divider:after{
+  height:1px;
+  flex:1;
+  content:"";
+  background:#e8edeb;
+}
+.auth-tabs{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:4px;
+  padding:4px;
+  border-radius:999px;
+  background:#eff2f4;
+}
+.auth-tabs button{
+  min-height:36px;
+  border:0;
+  border-radius:999px;
+  background:transparent;
+  color:#556660;
+  font:inherit;
+  font-size:12px;
+  font-weight:650;
+  cursor:pointer;
+}
+.auth-tabs button[aria-selected="true"]{
+  background:#10483b;
+  color:#fff;
+}
+.auth-tabs button:focus-visible{
+  outline:3px solid #c9e94e;
+  outline-offset:2px;
+}
+.auth-panels{display:block}
+.auth-panels .form-card{
+  gap:12px;
+  padding:0;
+  border:0;
+  border-radius:0;
+  background:transparent;
+  box-shadow:none;
+}
+.rider-field{
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+}
+.rider-field>label{
+  gap:6px;
+  color:#34443f;
+  font-size:11px;
+  font-weight:650;
+}
+.rider-input-wrap{position:relative;display:block}
+.auth-panels input{
+  min-height:44px;
+  padding:10px 12px;
+  border-color:#dbe3e0;
+  border-radius:8px;
+  background:#fff;
+  font-size:12px;
+}
+.auth-panels .rider-input-wrap input{padding-right:42px}
+.auth-panels input::placeholder{color:#87938e}
+.rider-password-toggle{
+  position:absolute;
+  top:50%;
+  right:8px;
+  display:grid;
+  width:30px;
+  height:30px;
+  place-items:center;
+  padding:0;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  color:#718079;
+  cursor:pointer;
+  transform:translateY(-50%);
+}
+.rider-password-toggle:hover{background:#f1f5f2;color:#23483a}
+.rider-password-toggle:focus-visible{
+  outline:2px solid #86a33a;
+  outline-offset:1px;
+}
+.auth-panels .rider-submit{
+  min-height:45px;
+  justify-content:center;
+  gap:8px;
+  margin-top:3px;
+  border-radius:8px;
+  background:#c9ec37;
+  color:#18352b;
+  font-size:13px;
+}
+.auth-panels .rider-submit:hover{background:#bce32d}
+.rider-auth-footer{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:4px;
+  margin-top:1px;
+  color:#6d7d76;
+  font-size:10px;
+}
+.rider-text-link{
+  padding:3px;
+  border:0;
+  background:transparent;
+  color:#1b5948;
+  font:inherit;
+  font-weight:700;
+  cursor:pointer;
+}
+.rider-text-link:hover{text-decoration:underline}
+#rider-auth-status:empty{display:none}
+body.rider-mode .account-topbar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  margin-bottom:23px;
+}
+.account-brand{color:#17483b}
+.account-sign-out{
+  padding:8px 12px;
+  border:1px solid #dfe8e3;
+  border-radius:999px;
+  background:#fff;
+  color:#31574a;
+  font:inherit;
+  font-size:11px;
+  font-weight:650;
+  cursor:pointer;
+}
+.account-heading{margin:0 0 16px}
+.account-heading .eyebrow{margin-bottom:5px}
+.account-heading h2{
+  margin:0;
+  color:#193a31;
+  font-size:21px;
+  letter-spacing:-.4px;
+}
+.account-heading small{
+  display:block;
+  margin-top:3px;
+  color:#75847e;
+  font-size:11px;
+}
+.wallet-overview{
+  grid-template-columns:minmax(0,1fr);
+  gap:18px;
+  padding:18px;
+  border:0;
+  border-radius:16px;
+  background:linear-gradient(145deg,#104638,#176451);
+  box-shadow:none;
+}
+.wallet-balance-copy{gap:4px}
+.wallet-balance-header{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.wallet-balance-header>span{
+  color:#d5e4dc;
+  font-size:11px;
+}
+.balance-link{
+  display:inline-flex;
+  align-items:center;
+  gap:3px;
+  padding:7px 10px;
+  border-radius:999px;
+  background:#d9f36a;
+  color:#193d32;
+  font-size:10px;
+  font-weight:750;
+  text-decoration:none;
+  white-space:nowrap;
+}
+.wallet-balance-copy>strong{
+  font-size:32px;
+  letter-spacing:-.8px;
+}
+.wallet-balance-copy>small{
+  color:#c3d8cd;
+  font-size:10px;
+}
+.wallet-shortcuts{gap:8px}
+.wallet-shortcuts a{
+  min-height:74px;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  padding:9px 5px;
+  border:1px solid rgba(255,255,255,.14);
+  border-radius:10px;
+  background:rgba(255,255,255,.08);
+  box-shadow:none;
+  text-align:center;
+}
+.wallet-shortcuts a:hover{background:rgba(255,255,255,.13)}
+.wallet-shortcuts a>b{font-size:10px}
+.wallet-shortcuts a>small{display:none}
+.shortcut-icon{
+  width:25px;
+  height:25px;
+  border-radius:6px;
+  background:rgba(255,255,255,.13);
+  color:#e4f49f;
+  font-size:14px;
+}
+.claim-card-disclosure{
+  margin:16px 0 22px;
+  border:1px solid #e3ebe6;
+  border-radius:12px;
+  background:#fff;
+  box-shadow:none;
+}
+.claim-card-disclosure>summary{padding:14px}
+.claim-card-disclosure>summary b{font-size:12px}
+.claim-card-disclosure>summary small{font-size:10px}
+.claim-form{
+  gap:12px;
+  padding:0 14px 14px;
+  border:0;
+  background:transparent;
+}
+.claim-form input{font-size:12px}
+.rider-cards-heading{margin:21px 0 11px}
+.rider-cards-heading h3{
+  margin-top:4px;
+  color:#193a31;
+  font-size:18px;
+}
+.rider-cards{gap:13px;margin:0 0 18px}
+.rider-card{
+  grid-template-columns:minmax(0,1fr);
+  gap:0;
+  padding:13px;
+  border:1px solid #e5ece8;
+  border-radius:14px;
+  background:#fff;
+  box-shadow:none;
+}
+.rider-card>img{
+  width:100%;
+  max-width:210px;
+  height:auto;
+  aspect-ratio:1;
+  justify-self:center;
+  padding:8px;
+  border:0;
+  border-radius:10px;
+  box-shadow:none;
+}
+.rider-card .card-state{
+  min-height:80px;
+  width:100%;
+  border-radius:10px;
+}
+.rider-card-info{min-width:0}
+.rider-card-title{margin-top:4px}
+.rider-card-title h3{font-size:13px}
+.rider-card-info .pill{background:#e8f7ec;color:#328450}
+.card-balance{
+  flex-direction:row;
+  align-items:center;
+  justify-content:space-between;
+  margin:10px 0 0;
+  padding-top:10px;
+  border-top:1px solid #edf1ee;
+}
+.card-balance strong{font-size:16px}
+.rider-card-info h4{margin:16px 0 5px}
+.rider-card-info li{padding:8px 0}
+.card-actions{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:6px;
+  margin-top:12px;
+}
+.card-actions .button{
+  min-width:0;
+  padding:8px 5px;
+  border-radius:7px;
+  font-size:10px;
+  white-space:normal;
+}
+.rider-bottom-nav{display:none}
+@media(max-width:700px){
+  body.rider-mode .topbar{display:none}
+  body.rider-mode main{
+    max-width:none;
+    padding:0 0 calc(24px + env(safe-area-inset-bottom));
+  }
+  body.rider-mode .wallet-hero{
+    min-height:315px;
+    padding:calc(22px + env(safe-area-inset-top)) 20px 94px;
+    gap:31px;
+    border-radius:0 0 24px 24px;
+  }
+  body.rider-mode .wallet-shell{
+    width:calc(100% - 28px);
+    max-width:460px;
+    margin:-67px auto 22px;
+    padding:18px;
+    border-radius:18px;
+  }
+  body.rider-mode #public-hero[hidden]+#rider-portal{
+    margin-top:12px;
+  }
+  .wallet-overview{padding:16px}
+  .wallet-shortcuts a{min-height:70px}
+  .rider-card{grid-template-columns:minmax(0,1fr)}
+  .rider-card>img{width:100%;height:auto}
+  .rider-bottom-nav{
+    position:fixed;
+    z-index:10;
+    right:0;
+    bottom:0;
+    left:0;
+    display:flex;
+    align-items:center;
+    justify-content:space-around;
+    min-height:58px;
+    padding:7px 10px calc(7px + env(safe-area-inset-bottom));
+    border-top:1px solid #e7ece9;
+    background:rgba(255,255,255,.97);
+  }
+  .rider-bottom-nav a{
+    display:flex;
+    min-width:55px;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:2px;
+    color:#77847f;
+    text-decoration:none;
+  }
+  .rider-bottom-nav a[aria-current="page"]{color:#15483a}
+  .rider-bottom-nav a>span{font-size:19px;line-height:1}
+  .rider-bottom-nav a>small{font-size:9px}
+  body.rider-mode #rider-account:not([hidden]){padding-bottom:72px}
+  body.rider-mode footer{display:none}
+}
+@media(max-width:380px){
+  body.rider-mode .wallet-hero h1{font-size:29px}
+  body.rider-mode .wallet-shell{padding:15px}
+  .card-actions{grid-template-columns:1fr}
+}
+@media(prefers-reduced-motion:reduce){
+  .rider-bottom-nav a{scroll-behavior:auto}
+}

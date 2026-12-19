@@ -1,6 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 const staffPortal = window.location.pathname === "/staff";
 document.body.classList.toggle("staff-mode", staffPortal);
+document.body.classList.toggle("rider-mode", !staffPortal);
 const storage = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
@@ -31,6 +32,21 @@ let topupFingerprint = "";
 let topupIdempotencyKey = "";
 let inventoryOffset = 0;
 const INVENTORY_PAGE_SIZE = 20;
+
+function setRiderAuthMode(mode) {
+  const registering = mode === "register";
+  $("#rider-register-form").hidden = !registering;
+  $("#rider-login-form").hidden = registering;
+  $("#rider-register-tab").setAttribute("aria-selected", String(registering));
+  $("#rider-login-tab").setAttribute("aria-selected", String(!registering));
+  $("#rider-auth-footer-prompt").textContent = registering ? "Already have a wallet?" : "New to TAP Fare?";
+  $("#rider-auth-footer-switch").textContent = registering ? "Sign in" : "Create an account";
+  document.querySelectorAll("[data-password-toggle]").forEach((button) => {
+    document.getElementById(button.dataset.passwordToggle).type = "password";
+    button.setAttribute("aria-label", "Show password");
+    button.setAttribute("aria-pressed", "false");
+  });
+}
 
 function showNotice(target, message, type = "") {
   target.innerHTML = "";
@@ -528,7 +544,7 @@ function renderRiderCards(cards) {
       ? `<ul>${card.recent_activity.map((entry) => `<li><span>${escapeHtml(entry.kind)} · ${escapeHtml(entry.note || "")}</span><b>${Number(entry.amount) > 0 ? "+" : ""}${money(entry.amount)}</b></li>`).join("")}</ul>`
       : '<p class="muted">No activity yet.</p>';
     const printAction = card.status === "active"
-      ? `<button class="button secondary" type="button" data-card-action="print" data-card-id="${escapeHtml(card.card_id)}">Print QR card</button>`
+      ? `<button class="button secondary" type="button" data-card-action="print" data-card-id="${escapeHtml(card.card_id)}">Print QR</button>`
       : "";
     const cardActions = card.status === "replaced"
       ? ""
@@ -544,7 +560,8 @@ async function refreshRiderAccount() {
   $("#public-hero").hidden = true;
   $("#rider-auth").hidden = true;
   $("#rider-account").hidden = false;
-  $("#rider-account-name").textContent = `${data.user.full_name} · ${data.user.email}`;
+  $("#rider-account-name").textContent = data.user.full_name;
+  $("#rider-account-email").textContent = data.user.email;
   $("#rider-total-balance").textContent = money(totalBalance);
   $("#rider-card-count").textContent = `Across ${activeCards.length} active card${activeCards.length === 1 ? "" : "s"}`;
   $("#claim-card-disclosure").open = data.cards.length === 0;
@@ -731,6 +748,32 @@ $("#rider-register-form").addEventListener("submit", async (event) => {
   }
 });
 
+$("#rider-auth-tabs").addEventListener("click", (event) => {
+  const tab = event.target.closest("[data-auth-mode]");
+  if (!tab) return;
+  setRiderAuthMode(tab.dataset.authMode);
+});
+
+$("#rider-auth-footer-switch").addEventListener("click", () => {
+  setRiderAuthMode($("#rider-login-form").hidden ? "login" : "register");
+});
+
+document.querySelectorAll("[data-password-toggle]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const input = document.getElementById(button.dataset.passwordToggle);
+    const visible = input.type === "password";
+    input.type = visible ? "text" : "password";
+    button.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+    button.setAttribute("aria-pressed", String(visible));
+  });
+});
+
+document.querySelectorAll('a[href="#claim-card-disclosure"]').forEach((link) => {
+  link.addEventListener("click", () => {
+    $("#claim-card-disclosure").open = true;
+  });
+});
+
 $("#rider-login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const formElement = event.currentTarget;
@@ -757,6 +800,8 @@ $("#rider-sign-out").addEventListener("click", async () => {
     $("#public-hero").hidden = false;
     $("#rider-auth").hidden = false;
     $("#rider-cards").innerHTML = "";
+    $("#rider-account-email").textContent = "";
+    setRiderAuthMode("login");
     showNotice($("#rider-auth-status"), "Signed out.");
   } catch (error) {
     showNotice($("#rider-auth-status"), `Could not sign out: ${error.message}`, "error");
