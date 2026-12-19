@@ -172,7 +172,32 @@ function setStaffAccess(enabled) {
   $("#staff-tools").hidden = !visible;
   $("#staff-nav").hidden = !visible;
   $("#staff-access").hidden = !staffPortal || enabled;
+  if (visible) showStaffSection(window.location.hash.slice(1) || "cashier");
 }
+
+function showStaffSection(sectionId) {
+  const validSections = ["cashier", "driver", "admin"];
+  const activeSection = validSections.includes(sectionId) ? sectionId : "cashier";
+  validSections.forEach((id) => {
+    const section = document.getElementById(id);
+    if (section) section.classList.toggle("staff-section-hidden", id !== activeSection);
+  });
+  document.querySelectorAll("[data-staff-section]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.staffSection === activeSection);
+  });
+}
+
+document.querySelectorAll("[data-staff-section]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const sectionId = button.dataset.staffSection;
+    showStaffSection(sectionId);
+    window.history.replaceState(null, "", `#${sectionId}`);
+  });
+});
+
+window.addEventListener("hashchange", () => {
+  if (!$("#staff-tools").hidden) showStaffSection(window.location.hash.slice(1));
+});
 
 async function loadVehicles() {
   vehicles = await request("/api/vehicles", {}, true);

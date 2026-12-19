@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=16">
+  <link rel="stylesheet" href="/static/styles.css?v=17">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
@@ -28,8 +28,11 @@
         <a class="button light" href="#rider-auth">Open your wallet</a>
       </div>
       <div class="hero-wallet-art" aria-hidden="true">
-        <span class="hero-orbit orbit-one"></span><span class="hero-orbit orbit-two"></span>
-        <span class="hero-card-shape"><span>TAP<span>FARE</span></span><i></i><b>•••• 2048</b></span>
+        <div class="hero-summary">
+          <span>WALLET OVERVIEW</span>
+          <strong>One place for every ride</strong>
+          <div class="hero-summary-grid"><span><b>Cards</b>Linked securely</span><span><b>Balance</b>Always visible</span></div>
+        </div>
       </div>
     </section>
 
@@ -94,7 +97,14 @@
     </section>
 
     <section id="staff-tools" hidden>
-      <div class="section-title panel"><div><p class="eyebrow">STAFF PORTAL</p><h2>Operations tools</h2></div><button id="staff-sign-out" class="button secondary" type="button">Sign out</button></div>
+      <div class="staff-tools-header panel">
+        <div class="section-title"><div><p class="eyebrow">STAFF PORTAL</p><h2>Operations tools</h2></div><button id="staff-sign-out" class="button secondary" type="button">Sign out</button></div>
+        <nav class="staff-subnav" aria-label="Staff tools">
+          <button type="button" data-staff-section="cashier">Card desk</button>
+          <button type="button" data-staff-section="driver">Driver scanner</button>
+          <button type="button" data-staff-section="admin">Operator dashboard</button>
+        </nav>
+      </div>
 
       <section id="cashier" class="panel">
         <div class="section-title"><div><p class="eyebrow">TERMINAL</p><h2>Card desk</h2></div></div>
@@ -188,6 +198,6 @@
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. Secure camera access requires HTTPS or localhost.</footer>
-  <script src="/static/app.js?v=16"></script>
+  <script src="/static/app.js?v=17"></script>
 </body>
 </html>

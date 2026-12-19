@@ -325,3 +325,171 @@ footer{color:#73867e}
   body{background:#fff}
   body.printing-card .print-target{transform:none!important;box-shadow:none!important}
 }
+
+/* Flat, consistent interface */
+:root{
+  --lift-shadow:0 2px 8px rgba(18,60,54,.06);
+  --deep-shadow:0 2px 8px rgba(18,60,54,.08);
+}
+body{
+  background:#f4f7f5;
+  background-image:none;
+}
+body:before{display:none}
+.topbar{
+  background:#fff;
+  box-shadow:none;
+  backdrop-filter:none;
+}
+.topbar nav a{transition:none}
+.topbar nav a:hover{transform:none;color:var(--green)}
+.button,
+.button.secondary,
+.button.light{
+  border:1px solid transparent;
+  box-shadow:none;
+  background:var(--green);
+  text-shadow:none;
+  transition:background-color .15s ease,border-color .15s ease;
+  transform:none;
+}
+.button.secondary{background:#edf3ef;border-color:#dce7e2;color:var(--green)}
+.button.light{background:var(--lime);color:#173a33;border-color:var(--lime)}
+.button:hover,
+.button.secondary:hover,
+.button.light:hover{
+  transform:none;
+  filter:none;
+  box-shadow:none;
+  border-color:transparent;
+}
+.button:hover{background:#1a5147}
+.button.secondary:hover{background:#e2ebe6}
+.button.light:hover{background:#cde95d}
+.button:active{transform:none;box-shadow:0 0 0 3px rgba(18,60,54,.08)}
+.button:after{display:none}
+.panel,
+.wallet-shell,
+.form-card,
+.rider-card,
+.stat,
+.pass-card,
+.claim-card-disclosure,
+.table-wrap,
+.auth-panels .form-card{
+  background:#fff;
+  box-shadow:none;
+  transform:none;
+  transition:border-color .15s ease;
+  backdrop-filter:none;
+  perspective:none;
+}
+.panel{border-color:#dfe7e3}
+.form-card,.rider-card,.stat,.pass-card,.claim-card-disclosure{border-radius:12px}
+.form-card:before,.stat:before,.wallet-overview:after{display:none}
+.form-card:hover,.rider-card:hover,.stat:hover{transform:none;box-shadow:none;border-color:#cbdad2}
+input,select{
+  background:#fff;
+  box-shadow:none;
+  transition:border-color .15s ease;
+}
+input:focus,select:focus{
+  border-color:#86a33a;
+  box-shadow:0 0 0 3px rgba(217,243,106,.28);
+}
+.wallet-hero,
+.wallet-overview,
+#staff-tools>.section-title.panel{
+  background:#123c36;
+  box-shadow:none;
+  transform:none;
+  transform-style:flat;
+  border-color:#123c36;
+  backdrop-filter:none;
+}
+.wallet-hero:after{display:none}
+.wallet-hero-copy{transform:none}
+.hero-wallet-art{
+  inset:44px 44px 44px 56%;
+  display:flex;
+  align-items:center;
+  opacity:1;
+  overflow:hidden;
+  border-left:1px solid rgba(255,255,255,.12);
+  padding-left:36px;
+}
+.hero-orbit{display:none}
+.hero-card-shape{display:none}
+.hero-summary{
+  width:min(280px,100%);
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  padding:18px;
+  border:1px solid rgba(255,255,255,.16);
+  border-radius:12px;
+  background:rgba(255,255,255,.08);
+  transform:none;
+  box-shadow:none;
+}
+.hero-summary>span{font-size:10px;font-weight:800;letter-spacing:1.4px;color:var(--lime)}
+.hero-summary>strong{font-size:19px;color:#fff}
+.hero-summary-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}
+.hero-summary-grid>span{display:flex;flex-direction:column;gap:2px;padding:9px;border-radius:8px;background:rgba(255,255,255,.08);font-size:10px;color:#d1dfd9}
+.hero-summary-grid b{font-size:12px;color:#fff}
+.wallet-overview{border-radius:12px}
+.wallet-balance-copy,.wallet-shortcuts{transform:none}
+.wallet-balance-copy>strong{text-shadow:none}
+.wallet-shortcuts a{
+  background:rgba(255,255,255,.08);
+  box-shadow:none;
+  backdrop-filter:none;
+  transform:none;
+  border-color:rgba(255,255,255,.18);
+  transition:background-color .15s ease;
+}
+.wallet-shortcuts a:hover{transform:none;box-shadow:none;background:rgba(255,255,255,.14)}
+.shortcut-icon{box-shadow:none}
+.secure-badge,.rider-card .pill,.card-balance strong{box-shadow:none;text-shadow:none}
+.card-balance strong{color:#173c33}
+.rider-card>img{box-shadow:none;transform:none}
+.card-state{box-shadow:none}
+.table-wrap{background:#fff}
+table{border-collapse:collapse;border-spacing:0}
+th{background:#f1f5f2}
+th,td{border-bottom:1px solid #e2eae5}
+tbody tr:hover{background:#f7faf8}
+.pass-card img{box-shadow:none}
+.staff-tools-header{padding:18px 20px 12px}
+.staff-tools-header .section-title{margin-bottom:14px}
+.staff-subnav{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:8px;
+  border-top:1px solid #e2e9e5;
+  padding-top:10px;
+}
+.staff-subnav button{
+  min-height:42px;
+  border:1px solid #dce7e2;
+  border-radius:8px;
+  background:#fff;
+  color:#536860;
+  font:700 13px inherit;
+  cursor:pointer;
+}
+.staff-subnav button:hover{background:#f3f7f4}
+.staff-subnav button.active{background:#123c36;border-color:#123c36;color:#fff}
+.staff-section-hidden{display:none!important}
+@media(max-width:760px){
+  .hero-wallet-art{inset:38px 28px 38px 52%;padding-left:18px}
+  .hero-summary-grid{grid-template-columns:1fr}
+  .hero-summary-grid>span:nth-child(2){display:none}
+}
+@media(max-width:520px){
+  .hero-wallet-art{display:none}
+  .wallet-hero{border-radius:12px}
+  .staff-tools-header{padding:16px 14px 10px}
+  .staff-subnav{overflow:auto;grid-template-columns:repeat(3,132px)}
+  .staff-subnav button{min-height:40px}
+}
