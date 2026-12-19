@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=28">
+  <link rel="stylesheet" href="/static/styles.css?v=29">
 </head>
 <body>
   <header class="topbar">
@@ -119,7 +119,7 @@
             <div id="rider-home-empty" class="rider-empty-cta" hidden>
               <div>
                 <b>Link your first fare card</b>
-                <small>Tap the card on the reader, then enter its UID and the separate six-digit claim code to start tapping.</small>
+                <small>Tap the card on the reader, then enter its card number and the separate six-digit claim code to start tapping.</small>
               </div>
               <button id="rider-home-link-card" class="button" type="button" data-rider-view-link="card" data-open-claim>Link a card</button>
             </div>
@@ -131,9 +131,9 @@
             <div class="rider-cards-heading"><div><p class="eyebrow">YOUR FARE CARDS</p></div></div>
             <div id="rider-cards" class="rider-cards"></div>
             <details id="claim-card-disclosure" class="claim-card-disclosure">
-              <summary><span><b>Link a fare card</b><small>Tap the card on the reader, then enter its UID and the separate six-digit claim code.</small></span><span class="summary-plus" aria-hidden="true">+</span></summary>
+              <summary><span><b>Link a fare card</b><small>Tap the card on the reader, then enter its card number and the separate six-digit claim code.</small></span><span class="summary-plus" aria-hidden="true">+</span></summary>
               <form id="claim-card-form" class="form-card claim-form">
-                <label>Card UID<input name="card_uid" required minlength="8" maxlength="20" placeholder="e.g. 04A1B2C3D4E5F6" autocomplete="off" autocapitalize="characters"></label>
+                <label>Card number<input name="card_number" required inputmode="numeric" pattern="[0-9 ]{16,19}" maxlength="19" placeholder="1234 5678 9012 3456" autocomplete="off"></label>
                 <label>Separate 6-digit claim code<input name="claim_code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000"></label>
                 <p class="claim-hint">Your card comes with this 6-digit code on a separate slip. Don't have one? Ask the TAP Fare cashier or operator to issue a new code for your card.</p>
                 <button class="button" type="submit">Link card to my account</button>
@@ -219,24 +219,24 @@
         <div class="split">
           <form id="issue-card-form" class="form-card">
             <h3>Issue a card</h3>
-            <p class="muted">Tap a blank card on the DESFire reader to capture its UID, then give the card and the one-time claim code to the rider separately.</p>
+            <p class="muted">Tap a blank card on the DESFire reader to capture its UID, then give the card and the one-time claim code to the rider separately. The app assigns a short 16-digit card number.</p>
             <label>Card UID<input name="card_uid" required minlength="8" maxlength="20" placeholder="e.g. 04A1B2C3D4E5F6" autocomplete="off" autocapitalize="characters"></label>
             <button class="button" type="submit">Create card and claim code</button>
           </form>
           <form id="issue-card-batch-form" class="form-card">
             <h3>Prepare store stock</h3>
-            <p class="muted">Tap each blank card on the reader and capture up to 100 UIDs (one per line). Print claim-code slips separately, matched by card UID.</p>
+            <p class="muted">Tap each blank card on the reader and capture up to 100 UIDs (one per line). Print claim-code slips separately, matched by card number.</p>
             <label>Card UIDs<textarea name="card_uids" rows="5" required placeholder="04A1B2C3D4E5F6&#10;04A1B2C3D4E5F7"></textarea></label>
             <button class="button" type="submit">Generate card batch</button>
           </form>
           <form id="reset-claim-form" class="form-card">
             <h3>Reissue an unclaimed card code</h3>
-            <label>Card UID<input name="card_id" required placeholder="e.g. 04A1B2C3D4E5F6"></label>
+            <label>Card number<input name="card_id" required placeholder="1234 5678 9012 3456"></label>
             <button class="button secondary" type="submit">Generate new claim code</button>
           </form>
           <form id="topup-form" class="form-card">
             <h3>Add load</h3>
-            <label>Card UID<input name="card_id" required placeholder="e.g. 04A1B2C3D4E5F6"></label>
+            <label>Card number<input name="card_id" required placeholder="1234 5678 9012 3456"></label>
             <label>Amount (₱)<input name="amount" type="number" min="0.01" step="0.01" required></label>
             <label>Payment method<select name="payment_method"><option value="CASH">Cash</option><option value="GCASH_QR">GCash QR</option></select></label>
             <label>Cashier name<input name="cashier_name" maxlength="120" value="Cashier"></label>
@@ -251,7 +251,7 @@
             <button id="refresh-inventory" class="button secondary" type="button">Refresh inventory</button>
           </div>
           <form id="inventory-filter-form" class="inventory-filters">
-            <label>Search card UID<input name="search" maxlength="80" placeholder="e.g. 04A1B2C3"></label>
+            <label>Search card number<input name="search" maxlength="80" placeholder="e.g. 1234 5678"></label>
             <label>Card status<select name="status"><option value="unclaimed">In stock · unclaimed</option><option value="claimed">Claimed</option><option value="frozen">Frozen</option><option value="replaced">Replaced</option><option value="all">All cards</option></select></label>
             <button class="button secondary" type="submit">Search</button>
           </form>
@@ -353,6 +353,6 @@
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. DESFire taps require the companion NFC reader.</footer>
-  <script src="/static/app.js?v=28"></script>
+  <script src="/static/app.js?v=29"></script>
 </body>
 </html>

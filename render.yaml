@@ -11,5 +11,3 @@ services:
         sync: false
       - key: OPERATOR_API_KEY
         sync: false
-      - key: QR_SECRET
-        sync: false

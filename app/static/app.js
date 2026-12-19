@@ -83,13 +83,13 @@ function renderActivityList(target, entries, emptyMessage = "No activity yet.") 
   target.innerHTML = `<ul class="activity-list">${entries.map((entry) => {
     const positive = Number(entry.amount) > 0;
     const note = entry.note ? ` · ${escapeHtml(entry.note)}` : "";
-    return `<li><span class="activity-icon ${positive ? "credit" : "debit"}" aria-hidden="true">${positive ? "+" : "−"}</span><div class="activity-copy"><b>${escapeHtml(activityLabel(entry.kind))}</b><small>${escapeHtml(entry.card_id || "")}${note}</small></div><div class="activity-meta"><b class="${positive ? "credit" : "debit"}">${positive ? "+" : ""}${money(entry.amount)}</b><small>${escapeHtml(formatActivityTime(entry.created_at))}</small></div></li>`;
+    return `<li><span class="activity-icon ${positive ? "credit" : "debit"}" aria-hidden="true">${positive ? "+" : "−"}</span><div class="activity-copy"><b>${escapeHtml(activityLabel(entry.kind))}</b><small>${escapeHtml(formatCardNumber(entry.card_id))}${note}</small></div><div class="activity-meta"><b class="${positive ? "credit" : "debit"}">${positive ? "+" : ""}${money(entry.amount)}</b><small>${escapeHtml(formatActivityTime(entry.created_at))}</small></div></li>`;
   }).join("")}</ul>`;
 }
 
 function riderActivityPreview(cards) {
   return cards
-    .flatMap((card) => card.recent_activity.map((entry) => ({ ...entry, card_id: card.card_id })))
+    .flatMap((card) => card.recent_activity.map((entry) => ({ ...entry, card_id: card.card_number || card.card_id })))
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
     .slice(0, 4);
 }
@@ -121,7 +121,7 @@ function notificationsFor(cards) {
   const items = [];
   cards
     .filter((card) => card.status === "frozen")
-    .forEach((card) => items.push({ title: `Card frozen · ${card.card_id}`, note: "Scanning is paused until you unfreeze it.", at: null }));
+    .forEach((card) => items.push({ title: `Card frozen · ${formatCardNumber(card.card_number || card.card_id)}`, note: "Scanning is paused until you unfreeze it.", at: null }));
   riderActivityPreview(cards).forEach((entry) => {
     const note = entry.note ? ` · ${entry.note}` : "";
     items.push({ title: activityLabel(entry.kind), note: `${entry.card_id} · ${money(entry.amount)}${note}`, at: entry.created_at });
@@ -226,6 +226,16 @@ function setQueueCount() {
 
 function cleanCardUid(value) {
   return value.trim().replace(/[\s:.\-]/g, "").toUpperCase();
+}
+
+function cleanCardNumber(value) {
+  return String(value || "").replace(/[\s-]/g, "");
+}
+
+function formatCardNumber(value) {
+  const text = String(value == null ? "" : value).trim();
+  const digits = cleanCardNumber(text);
+  return /^\d{16}$/.test(digits) ? digits.match(/.{1,4}/g).join(" ") : text;
 }
 
 function playTones(frequencies) {
@@ -399,17 +409,20 @@ function renderIssuedCard(card, target, includeClaimCode = false) {
   const secureToken = card.secure_token
     ? `<div class="card-secret"><span class="card-secret-label">Secure token · write to the DESFire card</span><code>${escapeHtml(card.secure_token)}</code></div>`
     : "";
-  const claimCode = includeClaimCode && card.claim_code
-    ? `<div class="claim-code"><span class="claim-code-label">Separate 6-digit claim code</span><b class="claim-code-value">${escapeHtml(card.claim_code)}</b><button class="button secondary" type="button" data-print-claim-slip="${escapeHtml(card.card_id)}" data-claim-code="${escapeHtml(card.claim_code)}">Print claim slip</button><p>Give this one-time code to the rider separately from the card.</p></div>`
+  const uidLine = card.card_uid
+    ? `<p class="card-meta">DESFire UID <code>${escapeHtml(card.card_uid)}</code></p>`
     : "";
-  target.innerHTML = `<article class="pass-card"><div class="pass-card-body"><span class="card-secret-label">Card UID</span><code class="card-uid">${escapeHtml(card.card_id)}</code><p>Balance: <b>${money(card.balance)}</b></p>${secureToken}<button class="button" type="button" data-print-card>Print card details</button>${claimCode}</div></article>`;
+  const claimCode = includeClaimCode && card.claim_code
+    ? `<div class="claim-code"><span class="claim-code-label">Separate 6-digit claim code</span><b class="claim-code-value">${escapeHtml(card.claim_code)}</b><button class="button secondary" type="button" data-print-claim-slip="${escapeHtml(card.card_number || card.card_id)}" data-claim-code="${escapeHtml(card.claim_code)}">Print claim slip</button><p>Give this one-time code to the rider separately from the card.</p></div>`
+    : "";
+  target.innerHTML = `<article class="pass-card"><div class="pass-card-body"><span class="card-secret-label">Card number</span><code class="card-uid">${escapeHtml(formatCardNumber(card.card_number) || card.card_id)}</code>${uidLine}<p>Balance: <b>${money(card.balance)}</b></p>${secureToken}<button class="button" type="button" data-print-card>Print card details</button>${claimCode}</div></article>`;
   if (includeClaimCode) target.querySelector(".claim-code")?.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 async function printClaimSlip(cardId, claimCode) {
   const sheet = document.createElement("section");
   sheet.className = "batch-print-sheet";
-  sheet.innerHTML = `<article class="batch-card claim-batch-slip"><span>TAP FARE · CARD CLAIM CODE</span><strong>${escapeHtml(cardId)}</strong><b>${escapeHtml(claimCode)}</b><small>Give this code separately with the matching card.</small></article>`;
+  sheet.innerHTML = `<article class="batch-card claim-batch-slip"><span>TAP FARE · CARD CLAIM CODE</span><strong>${escapeHtml(formatCardNumber(cardId))}</strong><b>${escapeHtml(claimCode)}</b><small>Give this code separately with the matching card.</small></article>`;
   document.body.appendChild(sheet);
   try {
     await printBatchSheet(sheet);
@@ -420,12 +433,12 @@ async function printClaimSlip(cardId, claimCode) {
 
 function renderIssuedCardBatch(cards, target) {
   const cardSheets = cards.map((card) => (
-    `<article class="batch-card"><div><span>TAP FARE CARD</span><strong>${escapeHtml(card.card_id)}</strong><small>Card UID</small><code>${escapeHtml(card.secure_token)}</code><small>Secure token · write to the card</small></div></article>`
+    `<article class="batch-card"><div><span>TAP FARE CARD</span><strong>${escapeHtml(formatCardNumber(card.card_number) || card.card_uid)}</strong><small>Card number</small><code>${escapeHtml(card.secure_token)}</code><small>Secure token · write to the card</small></div></article>`
   )).join("");
   const claimSlips = cards.map((card) => (
-    `<article class="batch-card claim-batch-slip"><span>TAP FARE · CARD CLAIM CODE</span><strong>${escapeHtml(card.card_id)}</strong><b>${escapeHtml(card.claim_code)}</b><small>Give this code separately with the matching card.</small></article>`
+    `<article class="batch-card claim-batch-slip"><span>TAP FARE · CARD CLAIM CODE</span><strong>${escapeHtml(formatCardNumber(card.card_number) || card.card_uid)}</strong><b>${escapeHtml(card.claim_code)}</b><small>Give this code separately with the matching card.</small></article>`
   )).join("");
-  target.innerHTML = `<div class="batch-result-heading"><div><h3>${cards.length} cards ready for store stock</h3><p class="muted">Print the card details and claim-code slips as separate sheets. Match them by card UID. Secure tokens and claim codes are shown once—print them now; reset a code if its slip is lost.</p></div><div class="batch-print-actions"><button class="button" type="button" data-batch-print="cards">Print card details</button><button class="button secondary" type="button" data-batch-print="codes">Print claim slips</button></div></div><div id="batch-print-status" class="result" aria-live="polite"></div><section id="batch-cards-sheet" class="batch-print-sheet"><h3>Card details · write each secure token to its card</h3>${cardSheets}</section><section id="batch-codes-sheet" class="batch-print-sheet"><h3>Claim codes · give each code separately</h3>${claimSlips}</section>`;
+  target.innerHTML = `<div class="batch-result-heading"><div><h3>${cards.length} cards ready for store stock</h3><p class="muted">Print the card details and claim-code slips as separate sheets. Match them by card number. Secure tokens and claim codes are shown once—print them now; reset a code if its slip is lost.</p></div><div class="batch-print-actions"><button class="button" type="button" data-batch-print="cards">Print card details</button><button class="button secondary" type="button" data-batch-print="codes">Print claim slips</button></div></div><div id="batch-print-status" class="result" aria-live="polite"></div><section id="batch-cards-sheet" class="batch-print-sheet"><h3>Card details · write each secure token to its card</h3>${cardSheets}</section><section id="batch-codes-sheet" class="batch-print-sheet"><h3>Claim codes · give each code separately</h3>${claimSlips}</section>`;
 }
 
 function printCard(card) {
@@ -607,7 +620,7 @@ async function loadAdmin() {
     }).join("")
     : '<p class="muted">Add a vehicle to see route performance here.</p>';
   $("#vehicle-earnings").innerHTML = table(["Plate", "Route", "Rides", "Fares"], summary.earnings_per_vehicle.map((row) => [row.plate_number, row.route_name, row.rides, money(row.fares)]));
-  $("#recent-trips").innerHTML = table(["Rider", "Card", "Vehicle", "Fare", "Scanned"], summary.recent_trips.map((row) => [row.full_name, row.card_id, row.vehicle_plate, money(row.fare), new Date(row.scanned_at).toLocaleString()]));
+  $("#recent-trips").innerHTML = table(["Rider", "Card", "Vehicle", "Fare", "Scanned"], summary.recent_trips.map((row) => [row.full_name, formatCardNumber(row.card_id), row.vehicle_plate, money(row.fare), new Date(row.scanned_at).toLocaleString()]));
 }
 
 function table(headers, rows) {
@@ -623,15 +636,16 @@ function renderCardInventory(data) {
     const rows = data.cards.map((card) => {
       const inStock = card.status === "active" && !card.owner_name;
       const status = inStock ? "In stock" : card.status;
+      const numberLabel = formatCardNumber(card.card_number) || card.card_id;
       const codeAction = inStock
         ? `<button class="button secondary" type="button" data-inventory-reset="${escapeHtml(card.card_id)}" data-code-ready="${card.claim_code_ready}">${card.claim_code_ready ? "Reset code" : "Issue code"}</button>`
         : "";
       const printAction = card.status === "active"
-        ? `<button class="button secondary" type="button" data-inventory-print="${escapeHtml(card.card_id)}" data-balance="${escapeHtml(card.balance)}">View card</button>`
+        ? `<button class="button secondary" type="button" data-inventory-print="${escapeHtml(card.card_id)}" data-card-number="${escapeHtml(card.card_number || "")}" data-balance="${escapeHtml(card.balance)}">View card</button>`
         : "";
-      return `<tr><td><strong>${escapeHtml(card.card_id)}</strong></td><td><span class="pill inventory-state">${escapeHtml(status)}</span></td><td>${escapeHtml(card.owner_name || "—")}</td><td>${money(card.balance)}</td><td>${escapeHtml(new Date(card.created_at).toLocaleDateString())}</td><td><div class="inventory-row-actions">${printAction}${codeAction}</div></td></tr>`;
+      return `<tr><td><strong>${escapeHtml(numberLabel)}</strong><br><small class="muted">${escapeHtml(card.card_id)}</small></td><td><span class="pill inventory-state">${escapeHtml(status)}</span></td><td>${escapeHtml(card.owner_name || "—")}</td><td>${money(card.balance)}</td><td>${escapeHtml(new Date(card.created_at).toLocaleDateString())}</td><td><div class="inventory-row-actions">${printAction}${codeAction}</div></td></tr>`;
     });
-    target.innerHTML = `<table><thead><tr><th>Card UID</th><th>Status</th><th>Rider</th><th>Balance</th><th>Created</th><th>Actions</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+    target.innerHTML = `<table><thead><tr><th>Card number</th><th>Status</th><th>Rider</th><th>Balance</th><th>Created</th><th>Actions</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
   }
   const first = data.total === 0 ? 0 : data.offset + 1;
   const last = Math.min(data.offset + data.cards.length, data.total);
@@ -693,12 +707,10 @@ function renderRiderCards(cards) {
     return;
   }
   target.innerHTML = cards.map((card) => {
-    const cardIdSplit = card.card_id.indexOf("-");
-    const cardIdPrefix = cardIdSplit < 0 ? "" : card.card_id.slice(0, cardIdSplit + 1);
-    const cardIdSuffix = card.card_id.slice(cardIdPrefix.length);
-    const cardIdMarkup = `${escapeHtml(cardIdPrefix)}${(cardIdSuffix.match(/.{1,4}/g) || []).map(escapeHtml).join("<wbr>")}`;
+    const numberLabel = formatCardNumber(card.card_number) || card.card_id;
+    const numberMarkup = numberLabel.split(/\s+/).map(escapeHtml).join("<wbr> ");
     const visual = card.status === "active"
-      ? `<div class="rider-card-visual"><span class="rider-card-chip" aria-hidden="true"></span><span class="rider-card-uid-label">Card UID</span><code class="rider-card-uid">${escapeHtml(card.card_id)}</code></div>`
+      ? `<div class="rider-card-visual"><span class="rider-card-chip" aria-hidden="true"></span><span class="rider-card-uid-label">Card number</span><code class="rider-card-uid">${escapeHtml(numberLabel)}</code></div>`
       : `<div class="rider-card-visual is-inactive"><div class="card-state">${escapeHtml(card.status)}</div></div>`;
     const activity = card.recent_activity.length
       ? `<ul>${card.recent_activity.map((entry) => `<li><span>${escapeHtml(entry.kind)} · ${escapeHtml(entry.note || "")}</span><b>${Number(entry.amount) > 0 ? "+" : ""}${money(entry.amount)}</b></li>`).join("")}</ul>`
@@ -709,7 +721,7 @@ function renderRiderCards(cards) {
     const cardActions = card.status === "replaced"
       ? ""
       : `${printAction}<button class="button secondary" type="button" data-card-action="freeze" data-card-id="${escapeHtml(card.card_id)}">${ICON_FREEZE}${card.status === "frozen" ? "Unfreeze" : "Freeze"}</button><button class="button secondary" type="button" data-card-action="reissue" data-card-id="${escapeHtml(card.card_id)}">${ICON_REISSUE}Reissue</button>`;
-    return `<article class="rider-card">${visual}<div class="rider-card-info"><div class="rider-card-title"><div><span class="card-label">TAP FARE CARD</span><h3>${cardIdMarkup}</h3></div><span class="pill">${escapeHtml(card.status)}</span></div><div class="card-balance"><span>Balance</span><strong>${money(card.balance)}</strong></div><div class="card-actions">${cardActions}</div><h4>Recent activity</h4>${activity}</div></article>`;
+    return `<article class="rider-card">${visual}<div class="rider-card-info"><div class="rider-card-title"><div><span class="card-label">TAP FARE CARD</span><h3>${numberMarkup}</h3></div><span class="pill">${escapeHtml(card.status)}</span></div><div class="card-balance"><span>Balance</span><strong>${money(card.balance)}</strong></div><div class="card-actions">${cardActions}</div><h4>Recent activity</h4>${activity}</div></article>`;
   }).join("");
 }
 
@@ -968,7 +980,13 @@ $("#rider-sign-out").addEventListener("click", async () => {
 $("#claim-card-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const formElement = event.currentTarget;
-  const payload = Object.fromEntries(new FormData(formElement));
+  const formData = new FormData(formElement);
+  const cardNumber = cleanCardNumber(formData.get("card_number") || "");
+  if (!/^\d{16}$/.test(cardNumber)) {
+    showNotice($("#rider-account-status"), "Enter the 16-digit card number printed on the card.", "error");
+    return;
+  }
+  const payload = { card_number: cardNumber, claim_code: String(formData.get("claim_code") || "").trim() };
   try {
     await request("/api/cards/claim", { method: "POST", body: JSON.stringify(payload) });
     formElement.reset();
@@ -1081,7 +1099,7 @@ $("#rider-cards").addEventListener("click", async (event) => {
     const response = await request(`/api/cards/${encodeURIComponent(cardId)}/${action}`, { method: "POST", ...(body ? { body } : {}) });
     await refreshRiderAccount();
     if (action === "reissue") {
-      showNotice($("#rider-account-status"), `Replacement card ${response.card_id} created. Ask the operator to write its new secure token to the card.`);
+      showNotice($("#rider-account-status"), `Replacement card ${formatCardNumber(response.card_number) || response.card_id} created. Ask the operator to write its new secure token to the card.`);
     } else {
       showNotice($("#rider-account-status"), `Card is now ${response.status}.`);
     }
@@ -1192,7 +1210,12 @@ $("#inventory-results").addEventListener("click", async (event) => {
   const printButton = event.target.closest("button[data-inventory-print]");
   if (printButton) {
     renderIssuedCard(
-      { card_id: printButton.dataset.inventoryPrint, balance: printButton.dataset.balance },
+      {
+        card_id: printButton.dataset.inventoryPrint,
+        card_uid: printButton.dataset.inventoryPrint,
+        card_number: printButton.dataset.cardNumber || "",
+        balance: printButton.dataset.balance
+      },
       $("#cashier-result")
     );
   }
@@ -1297,7 +1320,7 @@ $("#topup-form").addEventListener("submit", async (event) => {
   button.disabled = true;
   try {
     const card = await request("/api/cashier/topup", { method: "POST", body: JSON.stringify(payload) }, true);
-    showNotice($("#cashier-result"), `${card.card_id} loaded. Current balance: ${money(card.balance)}.`);
+    showNotice($("#cashier-result"), `${formatCardNumber(card.card_number) || card.card_id} loaded. Current balance: ${money(card.balance)}.`);
     formElement.reset();
     topupFingerprint = "";
     topupIdempotencyKey = "";

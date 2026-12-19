@@ -96,6 +96,7 @@ def test_account_registration_claims_card_and_hides_credentials(client):
     assert issued.status_code == 201
     card = issued.json()
     assert re.fullmatch(r"[0-9A-F]{8,20}", card["card_uid"])
+    assert re.fullmatch(r"\d{16}", card["card_number"])
     assert len(card["secure_token"]) == 32
 
     registered = register_account(client)
@@ -107,7 +108,7 @@ def test_account_registration_claims_card_and_hides_credentials(client):
 
     claimed = client.post(
         "/api/cards/claim",
-        json={"card_uid": card["card_uid"], "claim_code": card["claim_code"]},
+        json={"card_number": card["card_number"], "claim_code": card["claim_code"]},
     )
     assert claimed.status_code == 200
     mine = client.get("/api/cards/mine").json()
@@ -284,7 +285,7 @@ def test_operator_can_generate_and_riders_can_claim_card_batches(client):
     for card in cards[:1]:
         claimed = client.post(
             "/api/cards/claim",
-            json={"card_uid": card["card_uid"], "claim_code": card["claim_code"]},
+            json={"card_number": card["card_number"], "claim_code": card["claim_code"]},
         )
         assert claimed.status_code == 200
     assert client.get(
@@ -303,7 +304,7 @@ def test_operator_can_generate_and_riders_can_claim_card_batches(client):
     for card in cards[1:]:
         claimed = client.post(
             "/api/cards/claim",
-            json={"card_uid": card["card_uid"], "claim_code": card["claim_code"]},
+            json={"card_number": card["card_number"], "claim_code": card["claim_code"]},
         )
         assert claimed.status_code == 200
     assert {card["card_id"] for card in client.get("/api/cards/mine").json()["cards"]} == {
@@ -371,17 +372,17 @@ def test_claim_attempt_limit_and_operator_code_reset(client):
     for _ in range(4):
         response = client.post(
             "/api/cards/claim",
-            json={"card_uid": card["card_uid"], "claim_code": wrong_code},
+            json={"card_number": card["card_number"], "claim_code": wrong_code},
         )
         assert response.status_code == 401
     locked = client.post(
         "/api/cards/claim",
-        json={"card_uid": card["card_uid"], "claim_code": wrong_code},
+        json={"card_number": card["card_number"], "claim_code": wrong_code},
     )
     assert locked.status_code == 429
     correct_but_locked = client.post(
         "/api/cards/claim",
-        json={"card_uid": card["card_uid"], "claim_code": card["claim_code"]},
+        json={"card_number": card["card_number"], "claim_code": card["claim_code"]},
     )
     assert correct_but_locked.status_code == 429
 
@@ -392,7 +393,7 @@ def test_claim_attempt_limit_and_operator_code_reset(client):
     assert reset.status_code == 200
     claimed = client.post(
         "/api/cards/claim",
-        json={"card_uid": card["card_uid"], "claim_code": reset.json()["claim_code"]},
+        json={"card_number": card["card_number"], "claim_code": reset.json()["claim_code"]},
     )
     assert claimed.status_code == 200
 
@@ -441,7 +442,7 @@ def test_freeze_and_reissue_preserve_balance_and_invalidate_old_credentials(clie
     register_account(client)
     claimed = client.post(
         "/api/cards/claim",
-        json={"card_uid": card["card_uid"], "claim_code": card["claim_code"]},
+        json={"card_number": card["card_number"], "claim_code": card["claim_code"]},
     )
     assert claimed.status_code == 200
 
@@ -474,7 +475,7 @@ def test_rider_cannot_manage_another_account_card(client):
     register_account(client)
     claimed = client.post(
         "/api/cards/claim",
-        json={"card_uid": card["card_uid"], "claim_code": card["claim_code"]},
+        json={"card_number": card["card_number"], "claim_code": card["claim_code"]},
     )
     assert claimed.status_code == 200
 
@@ -743,6 +744,7 @@ def test_startup_migrates_legacy_trips_and_allows_toto_negative_balance(tmp_path
     assert {"trip_id", "bus_trip_id", "status"}.issubset(toto_columns)
     assert "google_sub" in account_columns
     assert "secure_token_hash" in card_columns
+    assert "card_number" in card_columns
     assert negative_balance == -250
     assert broken_foreign_keys == []
 

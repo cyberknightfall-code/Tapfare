@@ -137,6 +137,37 @@ def _card_uid_or_none(raw: str | None) -> str | None:
     return cleaned if CARD_UID_PATTERN.fullmatch(cleaned) else None
 
 
+CARD_NUMBER_PATTERN = re.compile(r"^\d{16}$")
+
+
+def _clean_card_number(raw: str) -> str:
+    return re.sub(r"[\s-]", "", raw or "")
+
+
+def _new_card_number() -> str:
+    """Generate a 16-digit, ATM-style card number that never starts with zero."""
+    return f"{secrets.randbelow(9 * 10**15) + 10**15:016d}"
+
+
+def _find_card(db: DatabaseConnection, identifier: str, *, lock: bool = False) -> Any:
+    """Look up a card by its short 16-digit number (preferred) or its DESFire UID."""
+    number = _clean_card_number(identifier)
+    if CARD_NUMBER_PATTERN.fullmatch(number):
+        card = db.execute(
+            "SELECT * FROM cards WHERE card_number = ?" + (_lock_clause(db) if lock else ""),
+            (number,),
+        ).fetchone()
+        if card is not None:
+            return card
+    uid = _card_uid_or_none(identifier)
+    if uid:
+        return db.execute(
+            "SELECT * FROM cards WHERE id = ?" + (_lock_clause(db) if lock else ""),
+            (uid,),
+        ).fetchone()
+    return None
+
+
 def _new_secure_token() -> str:
     return secrets.token_hex(16)
 
@@ -340,6 +371,7 @@ def _init_db() -> None:
                 status TEXT NOT NULL DEFAULT 'active'
                     CHECK (status IN ('active', 'frozen', 'replaced')),
                 secure_token_hash TEXT,
+                card_number TEXT,
                 balance_cents BIGINT NOT NULL DEFAULT 0,
                 replaced_by_card_id TEXT REFERENCES cards(id),
                 legacy_owner_name TEXT,
@@ -413,12 +445,18 @@ def _init_db() -> None:
             )
         if "secure_token_hash" not in _table_columns(db, "cards"):
             db.execute("ALTER TABLE cards ADD COLUMN secure_token_hash TEXT")
+        if "card_number" not in _table_columns(db, "cards"):
+            db.execute("ALTER TABLE cards ADD COLUMN card_number TEXT")
         if db.postgres:
             db.execute("ALTER TABLE cards DROP CONSTRAINT IF EXISTS cards_balance_cents_check")
         else:
             _relax_sqlite_card_balance_check(db)
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS cards_card_number_idx ON cards(card_number)"
+        )
         db.commit()
         _migrate_legacy_cards(db)
+        _backfill_card_numbers(db)
 
 
 def _db_timestamp(db: DatabaseConnection, value: str | datetime) -> str | datetime:
@@ -520,6 +558,18 @@ def _migrate_legacy_cards(db: DatabaseConnection) -> None:
     db.commit()
 
 
+def _backfill_card_numbers(db: DatabaseConnection) -> None:
+    """Give every card a short 16-digit number, including migrated legacy cards."""
+    cards = db.execute("SELECT id FROM cards WHERE card_number IS NULL").fetchall()
+    for card in cards:
+        db.execute(
+            "UPDATE cards SET card_number = ? WHERE id = ?",
+            (_new_card_number(), card["id"]),
+        )
+    if cards:
+        db.commit()
+
+
 def require_operator_key(
     authorization: str | None = Header(default=None),
     x_operator_key: str | None = Header(default=None, alias="X-Operator-Key"),
@@ -569,7 +619,7 @@ class CardReissue(BaseModel):
 
 
 class CardClaim(BaseModel):
-    card_uid: str = Field(min_length=8, max_length=40)
+    card_number: str = Field(min_length=16, max_length=40)
     claim_code: str = Field(pattern=r"^\d{6}$")
 
 
@@ -712,6 +762,7 @@ def _card_payload(card: Any, owner_name: str | None = None) -> dict[str, object]
     return {
         "card_id": card["id"],
         "card_uid": card["id"],
+        "card_number": card["card_number"],
         "owner_name": owner_name,
         "status": card["status"],
         "balance": _cents_to_money(card["balance_cents"]),
@@ -724,14 +775,17 @@ def _create_card(
     secure_token_hash: str,
     claim_code_hash: str | None = None,
     user_id: str | None = None,
+    card_number: str | None = None,
 ) -> str:
+    card_number = card_number or _new_card_number()
     now = datetime.now(timezone.utc)
     db.execute(
-        "INSERT INTO cards (id, user_id, claim_code_hash, secure_token_hash, status, balance_cents, created_at) "
-        "VALUES (?, ?, ?, ?, 'active', 0, ?)",
-        (card_uid, user_id, claim_code_hash, secure_token_hash, _db_timestamp(db, now)),
+        "INSERT INTO cards "
+        "(id, card_number, user_id, claim_code_hash, secure_token_hash, status, balance_cents, created_at) "
+        "VALUES (?, ?, ?, ?, ?, 'active', 0, ?)",
+        (card_uid, card_number, user_id, claim_code_hash, secure_token_hash, _db_timestamp(db, now)),
     )
-    return card_uid
+    return card_number
 
 
 def _insert_ledger_entry(
@@ -1044,8 +1098,10 @@ def list_card_inventory(
         filters.append("c.status = ?")
         params.append(status)
     if search.strip():
-        filters.append("LOWER(c.id) LIKE ?")
-        params.append(f"%{search.strip().lower()}%")
+        raw = search.strip().lower()
+        term = f"%{raw}%"
+        filters.append("(LOWER(c.id) LIKE ? OR c.card_number LIKE ? OR c.card_number LIKE ?)")
+        params.extend([term, term, f"%{_clean_card_number(raw)}%"])
     where_clause = f" WHERE {' AND '.join(filters)}" if filters else ""
     with _connect() as db:
         total = db.execute(
@@ -1053,7 +1109,7 @@ def list_card_inventory(
             tuple(params),
         ).fetchone()["total"]
         rows = db.execute(
-            "SELECT c.id, c.status, c.balance_cents, c.created_at, c.claimed_at, "
+            "SELECT c.id, c.card_number, c.status, c.balance_cents, c.created_at, c.claimed_at, "
             "c.replaced_by_card_id, c.claim_code_hash, "
             "COALESCE(a.full_name, c.legacy_owner_name) AS owner_name "
             "FROM cards c LEFT JOIN rider_accounts a ON a.id = c.user_id"
@@ -1065,6 +1121,7 @@ def list_card_inventory(
         "cards": [
             {
                 "card_id": row["id"],
+                "card_number": row["card_number"],
                 "status": row["status"],
                 "owner_name": row["owner_name"],
                 "balance": _cents_to_money(row["balance_cents"]),
@@ -1090,7 +1147,7 @@ def issue_card(payload: CardIssue) -> dict[str, object]:
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT 1 FROM cards WHERE id = ?", (card_uid,)).fetchone():
             raise HTTPException(status_code=409, detail="This card UID is already registered")
-        _create_card(
+        card_number = _create_card(
             db,
             card_uid,
             _hash_secret(secure_token),
@@ -1100,6 +1157,7 @@ def issue_card(payload: CardIssue) -> dict[str, object]:
     return {
         "card_id": card_uid,
         "card_uid": card_uid,
+        "card_number": card_number,
         "secure_token": secure_token,
         "claim_code": claim_code,
         "status": "active",
@@ -1122,7 +1180,7 @@ def issue_card_batch(payload: CardBatchRequest) -> dict[str, object]:
         for card_uid, secure_token, claim_code in prepared:
             if db.execute("SELECT 1 FROM cards WHERE id = ?", (card_uid,)).fetchone():
                 raise HTTPException(status_code=409, detail=f"Card {card_uid} is already registered")
-            _create_card(
+            card_number = _create_card(
                 db,
                 card_uid,
                 _hash_secret(secure_token),
@@ -1132,6 +1190,7 @@ def issue_card_batch(payload: CardBatchRequest) -> dict[str, object]:
                 {
                     "card_id": card_uid,
                     "card_uid": card_uid,
+                    "card_number": card_number,
                     "secure_token": secure_token,
                     "claim_code": claim_code,
                     "status": "active",
@@ -1147,22 +1206,20 @@ def reset_card_claim_code(card_id: str) -> dict[str, str]:
     claim_code = f"{secrets.randbelow(900_000) + 100_000:06d}"
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        card = db.execute(
-            "SELECT * FROM cards WHERE id = ?" + _lock_clause(db),
-            (card_id,),
-        ).fetchone()
+        card = _find_card(db, card_id, lock=True)
         if card is None:
             raise HTTPException(status_code=404, detail="Card not found")
         if card["user_id"] is not None or card["status"] != "active":
             raise HTTPException(status_code=409, detail="Only active, unclaimed cards can receive a new claim code")
         db.execute(
             "UPDATE cards SET claim_code_hash = ?, claim_attempts = 0 WHERE id = ?",
-            (_hash_secret(claim_code), card_id),
+            (_hash_secret(claim_code), card["id"]),
         )
         db.commit()
     return {
-        "card_id": card_id,
+        "card_id": card["id"],
         "card_uid": card["id"],
+        "card_number": card["card_number"],
         "claim_code": claim_code,
         "status": card["status"],
         "balance": _cents_to_money(card["balance_cents"]),
@@ -1171,15 +1228,18 @@ def reset_card_claim_code(card_id: str) -> dict[str, str]:
 
 @app.post("/api/cards/claim")
 def claim_card(payload: CardClaim, user: dict[str, str] = Rider) -> dict[str, object]:
-    card_id = _normalize_card_uid(payload.card_uid)
+    card_number = _clean_card_number(payload.card_number)
+    if not CARD_NUMBER_PATTERN.fullmatch(card_number):
+        raise HTTPException(status_code=422, detail="Enter the 16-digit card number printed on the card")
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
         card = db.execute(
-            "SELECT * FROM cards WHERE id = ?" + _lock_clause(db),
-            (card_id,),
+            "SELECT * FROM cards WHERE card_number = ?" + _lock_clause(db),
+            (card_number,),
         ).fetchone()
         if card is None:
             raise HTTPException(status_code=404, detail="Card not found")
+        card_id = card["id"]
         if card["status"] != "active":
             raise HTTPException(status_code=409, detail="This card is not active")
         if card["user_id"] is not None:
@@ -1250,7 +1310,8 @@ def list_my_activity(
             (user["id"],),
         ).fetchone()["total"]
         rows = db.execute(
-            "SELECT l.card_id, l.amount_cents, l.kind, l.note, l.created_at "
+            "SELECT COALESCE(c.card_number, l.card_id) AS card_id, "
+            "l.amount_cents, l.kind, l.note, l.created_at "
             "FROM ledger_entries l JOIN cards c ON c.id = l.card_id "
             "WHERE c.user_id = ? ORDER BY l.created_at DESC, l.id DESC LIMIT ? OFFSET ?",
             (user["id"], limit, offset),
@@ -1352,10 +1413,7 @@ def topup_card(payload: TopupRequest) -> dict[str, object]:
         raise HTTPException(status_code=422, detail="Top-up amount must be greater than zero")
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        card = db.execute(
-            "SELECT * FROM cards WHERE id = ?" + _lock_clause(db),
-            (payload.card_id.strip(),),
-        ).fetchone()
+        card = _find_card(db, payload.card_id, lock=True)
         if card is None:
             raise HTTPException(status_code=404, detail="Active card not found")
         existing = db.execute(
@@ -1372,7 +1430,12 @@ def topup_card(payload: TopupRequest) -> dict[str, object]:
             ):
                 raise HTTPException(status_code=409, detail="Idempotency key was already used for a different load")
             db.commit()
-            return {"card_id": card["id"], "balance": _cents_to_money(card["balance_cents"]), "duplicate": True}
+            return {
+                "card_id": card["id"],
+                "card_number": card["card_number"],
+                "balance": _cents_to_money(card["balance_cents"]),
+                "duplicate": True,
+            }
         if card["status"] != "active":
             raise HTTPException(status_code=404, detail="Active card not found")
         if card["balance_cents"] + amount > MAX_CARD_BALANCE_CENTAVOS:
@@ -1392,6 +1455,7 @@ def topup_card(payload: TopupRequest) -> dict[str, object]:
         updated = db.execute("SELECT * FROM cards WHERE id = ?", (card["id"],)).fetchone()
     return {
         "card_id": card["id"],
+        "card_number": card["card_number"],
         "balance": _cents_to_money(updated["balance_cents"]),
         "topup_amount": _cents_to_money(amount),
     }
@@ -1436,7 +1500,7 @@ def offline_rider_roster(response: Response) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
     with _connect() as db:
         rows = db.execute(
-            "SELECT c.id, c.balance_cents, "
+            "SELECT c.id, c.card_number, c.balance_cents, "
             "COALESCE(a.full_name, c.legacy_owner_name) AS full_name "
             "FROM cards c LEFT JOIN rider_accounts a ON a.id = c.user_id "
             "WHERE c.status = 'active' ORDER BY c.id"
@@ -1448,6 +1512,7 @@ def offline_rider_roster(response: Response) -> dict[str, object]:
             {
                 "full_name": row["full_name"] or "Unclaimed card",
                 "card_uid": row["id"],
+                "card_number": row["card_number"],
                 "balance": _cents_to_money(row["balance_cents"]),
             }
             for row in rows
@@ -1831,7 +1896,8 @@ def admin_summary() -> dict[str, object]:
             (_db_timestamp(db, today_start), _db_timestamp(db, tomorrow)),
         ).fetchall()
         recent = db.execute(
-            "SELECT t.id, COALESCE(a.full_name, c.legacy_owner_name, c.id) AS full_name, c.id AS card_id, "
+            "SELECT t.id, COALESCE(a.full_name, c.legacy_owner_name, c.id) AS full_name, "
+            "COALESCE(c.card_number, c.id) AS card_id, "
             "v.plate_number AS vehicle_plate, t.fare_cents, t.scanned_at "
             "FROM card_trips t JOIN cards c ON c.id = t.card_id "
             "LEFT JOIN rider_accounts a ON a.id = c.user_id "
@@ -1840,7 +1906,7 @@ def admin_summary() -> dict[str, object]:
         ).fetchall()
         toto_recent = db.execute(
             "SELECT t.trip_id AS id, COALESCE(a.full_name, c.legacy_owner_name, c.id) AS full_name, "
-            "c.id AS card_id, t.bus_id AS vehicle_plate, "
+            "COALESCE(c.card_number, c.id) AS card_id, t.bus_id AS vehicle_plate, "
             + fare_cents_expression
             + " AS fare_cents, t.ended_at AS scanned_at FROM trips t "
             "JOIN cards c ON c.id = t.card_id "
