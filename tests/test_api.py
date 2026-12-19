@@ -17,6 +17,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE_URL", None)
     monkeypatch.setattr(main, "OPERATOR_API_KEY", KEY)
     monkeypatch.setattr(main, "QR_SECRET", "test-qr-secret")
+    monkeypatch.setattr(main, "GOOGLE_CLIENT_ID", "")
     with TestClient(main.app, base_url="https://testserver") as test_client:
         yield test_client
 
@@ -122,6 +123,105 @@ def test_account_registration_claims_card_and_hides_credentials(client):
     duplicate_email = register_account(client)
     assert duplicate_email.status_code == 409
     assert "password_hash" not in duplicate_email.text
+
+
+def test_google_sign_in_verifies_nonce_and_creates_account(client, monkeypatch):
+    client_id = "tapfare-test-client.apps.googleusercontent.com"
+    monkeypatch.setattr(main, "GOOGLE_CLIENT_ID", client_id)
+    assert client.get("/api/auth/google/config").json() == {
+        "enabled": True,
+        "client_id": client_id,
+    }
+
+    claims = {
+        "sub": "google-user-001",
+        "email": "Google.Rider@example.com",
+        "email_verified": True,
+        "name": "Google Rider",
+    }
+
+    def fake_verify(*args, **kwargs):
+        assert args[0] == "test-google-id-token"
+        assert kwargs["audience"] == client_id
+        return claims
+
+    monkeypatch.setattr(main, "verify_oauth2_token", fake_verify)
+    assert client.post(
+        "/api/auth/google",
+        json={"credential": "test-google-id-token"},
+    ).status_code == 401
+
+    client.get("/api/auth/google/nonce")
+    claims["nonce"] = "wrong-nonce"
+    rejected = client.post(
+        "/api/auth/google",
+        json={"credential": "test-google-id-token"},
+    )
+    assert rejected.status_code == 401
+
+    nonce = client.get("/api/auth/google/nonce").json()["nonce"]
+    claims["nonce"] = nonce
+    signed_in = client.post(
+        "/api/auth/google",
+        json={"credential": "test-google-id-token"},
+    )
+    assert signed_in.status_code == 200
+    assert "httponly" in signed_in.headers["set-cookie"].lower()
+    assert signed_in.json()["user"]["email"] == "google.rider@example.com"
+    assert client.get("/api/auth/session").json()["authenticated"] is True
+    with main._connect() as db:
+        accounts = db.execute(
+            "SELECT id, email, full_name, google_sub, password_hash FROM rider_accounts "
+            "WHERE google_sub = ?",
+            ("google-user-001",),
+        ).fetchall()
+    assert len(accounts) == 1
+    assert accounts[0]["email"] == "google.rider@example.com"
+    assert accounts[0]["full_name"] == "Google Rider"
+    assert "$" in accounts[0]["password_hash"]
+
+
+def test_google_sign_in_links_verified_email_to_existing_account(client, monkeypatch):
+    existing = register_account(client, "same@example.com").json()["user"]
+    client_id = "tapfare-test-client.apps.googleusercontent.com"
+    monkeypatch.setattr(main, "GOOGLE_CLIENT_ID", client_id)
+    claims = {
+        "sub": "google-user-existing",
+        "email": "same@example.com",
+        "email_verified": True,
+        "name": "Same Person",
+    }
+    def fake_verify(*args, **kwargs):
+        assert args[0] == "test-google-id-token"
+        assert kwargs["audience"] == client_id
+        return claims
+
+    monkeypatch.setattr(main, "verify_oauth2_token", fake_verify)
+    nonce = client.get("/api/auth/google/nonce").json()["nonce"]
+    claims["nonce"] = nonce
+    response = client.post("/api/auth/google", json={"credential": "test-google-id-token"})
+    assert response.status_code == 200
+    assert response.json()["user"]["id"] == existing["id"]
+    with main._connect() as db:
+        account_count = db.execute("SELECT COUNT(*) AS count FROM rider_accounts").fetchone()["count"]
+        linked_sub = db.execute(
+            "SELECT google_sub FROM rider_accounts WHERE id = ?",
+            (existing["id"],),
+        ).fetchone()["google_sub"]
+    assert account_count == 1
+    assert linked_sub == "google-user-existing"
+    client.post("/api/auth/logout")
+    password_login = client.post(
+        "/api/auth/login",
+        json={"email": "same@example.com", "password": "safe-passphrase-1"},
+    )
+    assert password_login.status_code == 200
+    assert password_login.json()["user"]["id"] == existing["id"]
+
+
+def test_google_sign_in_is_optional_without_client_id(client):
+    assert client.get("/api/auth/google/config").json() == {"enabled": False, "client_id": ""}
+    assert client.get("/api/auth/google/nonce").status_code == 503
 
 
 def test_operator_can_generate_and_riders_can_claim_card_batches(client):
@@ -571,6 +671,13 @@ def test_startup_migrates_legacy_trips_and_allows_toto_negative_balance(tmp_path
     connection = sqlite3.connect(database_path)
     connection.executescript(
         """
+        CREATE TABLE rider_accounts (
+            id TEXT PRIMARY KEY,
+            email TEXT NOT NULL UNIQUE,
+            full_name TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         CREATE TABLE cards (
             id TEXT PRIMARY KEY,
             user_id TEXT REFERENCES rider_accounts(id) ON DELETE SET NULL,
@@ -607,6 +714,7 @@ def test_startup_migrates_legacy_trips_and_allows_toto_negative_balance(tmp_path
     with main._connect() as db:
         legacy_columns = main._table_columns(db, "legacy_trips")
         toto_columns = main._table_columns(db, "trips")
+        account_columns = main._table_columns(db, "rider_accounts")
         db.execute(
             "INSERT INTO cards (id, created_at, balance_cents) VALUES (?, ?, ?)",
             ("BUS-MIGRATED", datetime.now(timezone.utc).isoformat(), -250),
@@ -618,6 +726,7 @@ def test_startup_migrates_legacy_trips_and_allows_toto_negative_balance(tmp_path
         broken_foreign_keys = db.execute("PRAGMA foreign_key_check").fetchall()
     assert "rider_id" in legacy_columns
     assert {"trip_id", "bus_trip_id", "status"}.issubset(toto_columns)
+    assert "google_sub" in account_columns
     assert negative_balance == -250
     assert broken_foreign_keys == []
 

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=20">
+  <link rel="stylesheet" href="/static/styles.css?v=21">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
@@ -58,6 +58,12 @@
             <label>Password<input name="password" type="password" required minlength="8" maxlength="128" autocomplete="current-password" placeholder="Your password"></label>
             <button class="button secondary" type="submit">Sign in <span aria-hidden="true">→</span></button>
           </form>
+          <div id="google-auth-panel" class="form-card google-auth-panel" hidden>
+            <span class="form-kicker">QUICK SIGN-IN</span><h3>Continue with Google</h3>
+            <p class="muted">Use your Google account to access your TAP Fare wallet.</p>
+            <div id="google-signin-button"></div>
+            <p id="google-auth-message" class="muted" role="status"></p>
+          </div>
         </div>
       </div>
       <div id="rider-auth-status" class="result" role="status" aria-live="polite"></div>
@@ -228,6 +234,6 @@
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. Secure camera access requires HTTPS or localhost.</footer>
-  <script src="/static/app.js?v=20"></script>
+  <script src="/static/app.js?v=21"></script>
 </body>
 </html>

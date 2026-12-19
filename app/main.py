@@ -18,6 +18,9 @@ from typing import Any, Generator, Literal
 
 import qrcode
 import psycopg
+from google.auth.exceptions import GoogleAuthError
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.oauth2.id_token import verify_oauth2_token
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -29,6 +32,7 @@ DB_PATH = Path(os.environ.get("DB_PATH", "data/fares.db"))
 DATABASE_URL = os.environ.get("DATABASE_URL")
 OPERATOR_API_KEY = os.environ.get("OPERATOR_API_KEY", "")
 QR_SECRET = os.environ.get("QR_SECRET", "")
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
 MAX_CARD_BALANCE_CENTAVOS = 500_000
 RIDER_SESSION_DAYS = 30
 
@@ -323,6 +327,7 @@ def _init_db() -> None:
                 email TEXT NOT NULL UNIQUE,
                 full_name TEXT NOT NULL,
                 password_hash TEXT NOT NULL,
+                google_sub TEXT,
                 created_at {timestamp_type} NOT NULL
             );
             CREATE TABLE IF NOT EXISTS rider_sessions (
@@ -402,6 +407,12 @@ def _init_db() -> None:
                 ON trips(bus_id, bus_trip_id, status);
             CREATE INDEX IF NOT EXISTS trips_ended_at_idx ON trips(ended_at);
             """
+        )
+        if "google_sub" not in _table_columns(db, "rider_accounts"):
+            db.execute("ALTER TABLE rider_accounts ADD COLUMN google_sub TEXT")
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS rider_accounts_google_sub_idx "
+            "ON rider_accounts(google_sub)"
         )
         if db.postgres:
             db.execute("ALTER TABLE cards DROP CONSTRAINT IF EXISTS cards_balance_cents_check")
@@ -540,6 +551,10 @@ class RiderRegistration(BaseModel):
 class RiderLogin(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=8, max_length=128)
+
+
+class GoogleLoginRequest(BaseModel):
+    credential: str = Field(min_length=1, max_length=10000)
 
 
 class CardClaim(BaseModel):
@@ -806,6 +821,144 @@ def login_account(payload: RiderLogin, request: Request, response: Response) -> 
             raise HTTPException(status_code=401, detail="Invalid email or password")
         token = _new_session(db, account["id"])
         db.commit()
+    _set_rider_cookie(response, request, token)
+    return {
+        "user": {
+            "id": account["id"],
+            "email": account["email"],
+            "full_name": account["full_name"],
+        }
+    }
+
+
+@app.get("/api/auth/google/config")
+def google_auth_config(response: Response) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    return {"enabled": bool(GOOGLE_CLIENT_ID), "client_id": GOOGLE_CLIENT_ID}
+
+
+@app.get("/api/auth/google/nonce")
+def google_auth_nonce(request: Request, response: Response) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    if not GOOGLE_CLIENT_ID:
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured")
+    nonce = secrets.token_urlsafe(32)
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip()
+    response.set_cookie(
+        "google_oauth_nonce",
+        nonce,
+        httponly=True,
+        secure=request.url.scheme == "https" or forwarded_proto == "https",
+        samesite="lax",
+        max_age=600,
+        path="/api/auth/google",
+    )
+    return {"nonce": nonce}
+
+
+@app.post("/api/auth/google")
+def login_with_google(
+    payload: GoogleLoginRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    if not GOOGLE_CLIENT_ID:
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured")
+    nonce = request.cookies.get("google_oauth_nonce", "")
+    if not nonce:
+        raise HTTPException(status_code=401, detail="Start Google sign-in again")
+    try:
+        claims = verify_oauth2_token(
+            payload.credential,
+            GoogleAuthRequest(),
+            audience=GOOGLE_CLIENT_ID,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail="Google credential is invalid or expired") from exc
+    except GoogleAuthError as exc:
+        raise HTTPException(status_code=503, detail="Could not verify the Google credential") from exc
+
+    token_nonce = claims.get("nonce")
+    if (
+        not isinstance(token_nonce, str)
+        or not nonce.isascii()
+        or not token_nonce.isascii()
+        or not hmac.compare_digest(token_nonce, nonce)
+    ):
+        raise HTTPException(status_code=401, detail="Google sign-in expired; try again")
+    google_sub = claims.get("sub")
+    email_claim = claims.get("email")
+    if (
+        not isinstance(google_sub, str)
+        or not google_sub
+        or not isinstance(email_claim, str)
+        or claims.get("email_verified") is not True
+    ):
+        raise HTTPException(status_code=401, detail="Google must provide a verified email address")
+    email = _normalize_email(email_claim)
+    google_name = claims.get("name")
+    full_name = str(google_name or email.split("@", 1)[0]).strip()[:120]
+    if not full_name:
+        full_name = email
+
+    now = datetime.now(timezone.utc)
+    try:
+        with _connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            account = db.execute(
+                "SELECT id, email, full_name, google_sub FROM rider_accounts WHERE google_sub = ?"
+                + _lock_clause(db),
+                (google_sub,),
+            ).fetchone()
+            if account is None:
+                account = db.execute(
+                    "SELECT id, email, full_name, google_sub FROM rider_accounts WHERE email = ?"
+                    + _lock_clause(db),
+                    (email,),
+                ).fetchone()
+                if account is not None:
+                    if account["google_sub"] and account["google_sub"] != google_sub:
+                        raise HTTPException(status_code=409, detail="This email is linked to a different Google account")
+                    db.execute(
+                        "UPDATE rider_accounts SET google_sub = ? WHERE id = ?",
+                        (google_sub, account["id"]),
+                    )
+                else:
+                    user_id = str(uuid.uuid4())
+                    password_hash = _hash_secret(secrets.token_urlsafe(48))
+                    db.execute(
+                        "INSERT INTO rider_accounts "
+                        "(id, email, full_name, password_hash, google_sub, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (
+                            user_id,
+                            email,
+                            full_name,
+                            password_hash,
+                            google_sub,
+                            _db_timestamp(db, now),
+                        ),
+                    )
+                    account = {
+                        "id": user_id,
+                        "email": email,
+                        "full_name": full_name,
+                        "google_sub": google_sub,
+                    }
+            token = _new_session(db, account["id"])
+            db.commit()
+    except (sqlite3.IntegrityError, psycopg.IntegrityError) as exc:
+        raise HTTPException(status_code=409, detail="Could not link this Google account") from exc
+
+    response.delete_cookie(
+        "google_oauth_nonce",
+        path="/api/auth/google",
+        httponly=True,
+        secure=request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https",
+        samesite="lax",
+    )
     _set_rider_cookie(response, request, token)
     return {
         "user": {

@@ -568,6 +568,76 @@ async function restoreRiderAccount() {
   }
 }
 
+async function loadGoogleIdentityLibrary() {
+  if (window.google && window.google.accounts && window.google.accounts.id) return;
+  await new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.defer = true;
+    script.onload = resolve;
+    script.onerror = () => reject(new Error("Google sign-in could not load."));
+    document.head.append(script);
+  });
+}
+
+async function renderGoogleSignIn(clientId) {
+  const { nonce } = await request("/api/auth/google/nonce");
+  const target = $("#google-signin-button");
+  target.innerHTML = "";
+  window.google.accounts.id.initialize({
+    client_id: clientId,
+    nonce,
+    callback: async (credentialResponse) => {
+      if (!credentialResponse.credential) {
+        $("#google-auth-message").textContent = "Google did not return a sign-in credential.";
+        return;
+      }
+      $("#google-auth-message").textContent = "Verifying your Google account…";
+      try {
+        await request("/api/auth/google", {
+          method: "POST",
+          body: JSON.stringify({ credential: credentialResponse.credential })
+        });
+        await refreshRiderAccount();
+        showNotice($("#rider-auth-status"), "Signed in with Google.");
+      } catch (error) {
+        showNotice($("#rider-auth-status"), error.message, "error");
+      } finally {
+        if (!$("#rider-auth").hidden) {
+          try {
+            await renderGoogleSignIn(clientId);
+          } catch (error) {
+            $("#google-auth-message").textContent = error.message;
+          }
+        }
+      }
+    }
+  });
+  window.google.accounts.id.renderButton(target, {
+    theme: "outline",
+    size: "large",
+    shape: "rect",
+    text: "continue_with",
+    width: 280
+  });
+  $("#google-auth-message").textContent = "";
+}
+
+async function initializeGoogleSignIn() {
+  try {
+    const config = await request("/api/auth/google/config");
+    if (!config.enabled || !config.client_id) return;
+    $("#google-auth-panel").hidden = false;
+    $("#google-auth-message").textContent = "Loading Google sign-in…";
+    await loadGoogleIdentityLibrary();
+    await renderGoogleSignIn(config.client_id);
+  } catch (error) {
+    $("#google-auth-panel").hidden = false;
+    $("#google-auth-message").textContent = error.message;
+  }
+}
+
 async function restoreStaffOnLogin(key, status, button) {
   localStorage.setItem("operatorKey", key);
   sessionStorage.removeItem("operatorKey");
@@ -1138,4 +1208,5 @@ if (staffPortal) {
   window.setInterval(syncAllQueues, 15000);
 } else {
   restoreRiderAccount();
+  initializeGoogleSignIn();
 }
