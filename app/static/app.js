@@ -251,7 +251,7 @@ function formatClaimCode(value) {
 
 const CARD_CHIP_LABEL = "MF3D43 (DESFire EV3)";
 const ICON_BUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17V6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5V17"></path><path d="M3 17h18"></path><path d="M7.5 8h9"></path><path d="M7.5 17v2.5M16.5 17v2.5"></path><circle cx="8" cy="13" r="1"></circle><circle cx="16" cy="13" r="1"></circle></svg>';
-const ICON_NFC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 3.5a17 17 0 0 1 0 17"></path><path d="M8.6 6.5a12 12 0 0 1 0 11"></path><path d="M13.2 9.5a7 7 0 0 1 0 5"></path><path d="M17.8 12.5a2.5 2.5 0 0 1 0 1"></path></svg>';
+const ICON_NFC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="19.5" x2="12.01" y2="19.5"></line></svg>';
 
 function cardFrontMarkup(cardNumber) {
   return `<div class="tapcard-front"><span class="tapcard-trace" aria-hidden="true"></span><div class="tapcard-face"><div class="tapcard-head"><span class="tapcard-brand">${ICON_BUS}<b>TAP FARE</b></span><span class="tapcard-nfc">${ICON_NFC}</span></div><p class="tapcard-sub">MIFARE DESFire EV3 · 13.56 MHz · AES-128</p><div class="tapcard-foot"><span class="tapcard-id">${escapeHtml(maskedCardNumber(cardNumber))}</span><span class="tapcard-country">PHILIPPINES</span></div></div></div>`;
