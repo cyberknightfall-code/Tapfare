@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=26">
+  <link rel="stylesheet" href="/static/styles.css?v=27">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
@@ -138,6 +138,7 @@
                 <div class="claim-scan-controls"><button id="start-claim-camera" class="button secondary" type="button">Scan card QR</button><button id="stop-claim-camera" class="button secondary" type="button" hidden>Stop camera</button></div>
                 <div id="claim-reader" class="claim-reader" hidden></div>
                 <label>Separate 6-digit claim code<input name="claim_code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000"></label>
+                <p class="claim-hint">Your card comes with this 6-digit code on a separate slip. Don't have one? Ask the TAP Fare cashier or operator to issue a new code for your card.</p>
                 <button class="button" type="submit">Link card to my account</button>
               </form>
             </details>
@@ -359,6 +360,6 @@
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. Secure camera access requires HTTPS or localhost.</footer>
-  <script src="/static/app.js?v=26"></script>
+  <script src="/static/app.js?v=27"></script>
 </body>
 </html>

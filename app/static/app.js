@@ -418,9 +418,22 @@ function escapeHtml(text) {
 
 function renderIssuedCard(card, target, includeClaimCode = false) {
   const claimCode = includeClaimCode
-    ? `<div class="claim-code"><strong>Separate claim code: ${escapeHtml(card.claim_code)}</strong><p>Give this one-time code to the rider separately from the QR card.</p></div>`
+    ? `<div class="claim-code"><span class="claim-code-label">Separate 6-digit claim code</span><b class="claim-code-value">${escapeHtml(card.claim_code)}</b><button class="button secondary" type="button" data-print-claim-slip="${escapeHtml(card.card_id)}" data-claim-code="${escapeHtml(card.claim_code)}">Print claim slip</button><p>Give this one-time code to the rider separately from the QR card.</p></div>`
     : "";
   target.innerHTML = `<article class="pass-card"><img alt="QR pass for card ${escapeHtml(card.card_id)}" src="/api/cards/${encodeURIComponent(card.card_id)}/qr"><div><strong>${escapeHtml(card.card_id)}</strong><p>Balance: <b>${money(card.balance)}</b></p><button class="button" type="button" data-print-card>Print QR card</button>${claimCode}</div></article>`;
+  if (includeClaimCode) target.querySelector(".claim-code")?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+async function printClaimSlip(cardId, claimCode) {
+  const sheet = document.createElement("section");
+  sheet.className = "batch-print-sheet";
+  sheet.innerHTML = `<article class="batch-card claim-batch-slip"><span>TAP FARE · CARD CLAIM CODE</span><strong>${escapeHtml(cardId)}</strong><b>${escapeHtml(claimCode)}</b><small>Give this code separately with the matching card.</small></article>`;
+  document.body.appendChild(sheet);
+  try {
+    await printBatchSheet(sheet);
+  } finally {
+    sheet.remove();
+  }
 }
 
 function renderIssuedCardBatch(cards, target) {
@@ -1163,6 +1176,18 @@ $("#cashier").addEventListener("click", async (event) => {
       showNotice($("#batch-print-status"), error.message, "error");
     } finally {
       batchButton.disabled = false;
+    }
+    return;
+  }
+  const claimButton = event.target.closest("button[data-print-claim-slip]");
+  if (claimButton) {
+    claimButton.disabled = true;
+    try {
+      await printClaimSlip(claimButton.dataset.printClaimSlip, claimButton.dataset.claimCode);
+    } catch (error) {
+      showNotice($("#cashier-result"), error.message, "error");
+    } finally {
+      claimButton.disabled = false;
     }
     return;
   }
