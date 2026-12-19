@@ -1,5 +1,6 @@
 const $ = (selector) => document.querySelector(selector);
 const staffPortal = window.location.pathname === "/staff";
+document.body.classList.toggle("staff-mode", staffPortal);
 const storage = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
@@ -170,14 +171,14 @@ async function printBatchSheet(sheet) {
 function setStaffAccess(enabled) {
   const visible = staffPortal && enabled;
   $("#staff-tools").hidden = !visible;
-  $("#staff-nav").hidden = !visible;
+  $("#staff-nav").hidden = true;
   $("#staff-access").hidden = !staffPortal || enabled;
-  if (visible) showStaffSection(window.location.hash.slice(1) || "cashier");
+  if (visible) showStaffSection(window.location.hash.slice(1) || "admin");
 }
 
 function showStaffSection(sectionId) {
   const validSections = ["cashier", "driver", "admin"];
-  const activeSection = validSections.includes(sectionId) ? sectionId : "cashier";
+  const activeSection = validSections.includes(sectionId) ? sectionId : "admin";
   validSections.forEach((id) => {
     const section = document.getElementById(id);
     if (section) section.classList.toggle("staff-section-hidden", id !== activeSection);
@@ -224,6 +225,22 @@ async function loadAdmin() {
   $("#stat-fares").textContent = money(summary.fares_today);
   $("#stat-rides").textContent = summary.rides_today;
   $("#stat-cards").textContent = summary.active_cards;
+  const reportDate = new Date(`${summary.date_utc}T00:00:00Z`);
+  $("#admin-date").textContent = `Today · ${reportDate.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" })} UTC`;
+  const routeEarnings = summary.earnings_per_vehicle;
+  const maxFare = Math.max(0, ...routeEarnings.map((row) => Number(row.fares)));
+  $("#vehicle-earnings-chart").innerHTML = routeEarnings.length
+    ? routeEarnings.map((row) => {
+      const fare = Number(row.fares);
+      const width = maxFare > 0 ? Math.round((fare / maxFare) * 100) : 0;
+      const rides = Number(row.rides);
+      return `<div class="route-performance-row">
+        <div class="route-performance-name"><strong>${escapeHtml(row.plate_number)}</strong><span>${escapeHtml(row.route_name)} · ${rides} ride${rides === 1 ? "" : "s"}</span></div>
+        <div class="route-performance-bar" role="img" aria-label="${escapeHtml(row.plate_number)} fares: ${money(fare)}"><span style="width:${width}%"></span></div>
+        <strong class="route-performance-total">${money(fare)}</strong>
+      </div>`;
+    }).join("")
+    : '<p class="muted">Add a vehicle to see route performance here.</p>';
   $("#vehicle-earnings").innerHTML = table(["Plate", "Route", "Rides", "Fares"], summary.earnings_per_vehicle.map((row) => [row.plate_number, row.route_name, row.rides, money(row.fares)]));
   $("#recent-trips").innerHTML = table(["Rider", "Card", "Vehicle", "Fare", "Scanned"], summary.recent_trips.map((row) => [row.full_name, row.card_id, row.vehicle_plate, money(row.fare), new Date(row.scanned_at).toLocaleString()]));
 }

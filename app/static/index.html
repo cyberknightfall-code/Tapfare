@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=18">
+  <link rel="stylesheet" href="/static/styles.css?v=19">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
@@ -97,14 +97,27 @@
     </section>
 
     <section id="staff-tools" hidden>
-      <div class="staff-tools-header panel">
-        <div class="section-title"><div><p class="eyebrow">STAFF PORTAL</p><h2>Operations tools</h2></div><button id="staff-sign-out" class="button secondary" type="button">Sign out</button></div>
-        <nav class="staff-subnav" aria-label="Staff tools">
-          <button type="button" data-staff-section="cashier">Card desk</button>
-          <button type="button" data-staff-section="driver">Driver scanner</button>
-          <button type="button" data-staff-section="admin">Operator dashboard</button>
-        </nav>
-      </div>
+      <div class="staff-portal-layout">
+        <aside class="staff-sidebar">
+          <a class="staff-brand" href="/staff">TAP<span>FARE</span><small>OPERATIONS</small></a>
+          <p class="staff-nav-label">WORKSPACE</p>
+          <nav class="staff-subnav" aria-label="Staff tools">
+            <button type="button" data-staff-section="admin"><span aria-hidden="true">▦</span>Overview</button>
+            <button type="button" data-staff-section="cashier"><span aria-hidden="true">▣</span>Card desk</button>
+            <button type="button" data-staff-section="driver"><span aria-hidden="true">⌁</span>Driver scanner</button>
+          </nav>
+          <div class="staff-sidebar-account">
+            <span class="staff-avatar" aria-hidden="true">OP</span>
+            <span class="staff-account-copy"><b>Operator</b><small>Staff access</small></span>
+            <button id="staff-sign-out" type="button">Sign out</button>
+          </div>
+        </aside>
+
+        <div class="staff-workspace">
+          <header class="staff-workspace-topbar">
+            <div><b>Operations center</b><span>Manage cards, routes, and rides</span></div>
+            <span class="staff-session-badge"><i></i> Secure staff session</span>
+          </header>
 
       <section id="cashier" class="panel">
         <div class="section-title"><div><p class="eyebrow">TERMINAL</p><h2>Card desk</h2></div></div>
@@ -175,29 +188,43 @@
         </div>
       </section>
 
-      <section id="admin" class="panel">
-        <div class="section-title"><div><p class="eyebrow">OPERATIONS</p><h2>Operator dashboard</h2></div><button id="refresh-admin" class="button secondary">Refresh</button></div>
-        <div class="cards">
-          <article class="stat"><span>Load collected today</span><strong id="stat-topups">₱—</strong></article>
-          <article class="stat"><span>Fares collected today</span><strong id="stat-fares">₱—</strong></article>
-          <article class="stat"><span>Rides today</span><strong id="stat-rides">—</strong></article>
-          <article class="stat"><span>Active cards</span><strong id="stat-cards">—</strong></article>
+      <section id="admin" class="admin-dashboard">
+        <div class="admin-page-heading">
+          <div><p class="eyebrow">OVERVIEW</p><h2>Operations dashboard</h2><p class="muted">A clear view of today’s fare activity and your routes.</p></div>
+          <button id="refresh-admin" class="button secondary" type="button">Refresh data</button>
         </div>
-        <div class="split">
-          <div><h3>Vehicles</h3><div id="vehicle-earnings" class="table-wrap"></div></div>
-          <form id="vehicle-form" class="form-card">
-            <h3>Add vehicle / route</h3>
+
+        <div class="admin-metrics">
+          <article class="admin-metric"><span class="metric-icon">₱</span><div><span>Load collected today</span><strong id="stat-topups">₱—</strong></div><small>Today · UTC</small></article>
+          <article class="admin-metric"><span class="metric-icon blue">↗</span><div><span>Fares collected today</span><strong id="stat-fares">₱—</strong></div><small>Today · UTC</small></article>
+          <article class="admin-metric"><span class="metric-icon amber">⌁</span><div><span>Rides today</span><strong id="stat-rides">—</strong></div><small>Completed trips</small></article>
+          <article class="admin-metric"><span class="metric-icon violet">▣</span><div><span>Active cards</span><strong id="stat-cards">—</strong></div><small>Currently active</small></article>
+        </div>
+
+        <div class="admin-insights">
+          <article class="dashboard-card route-performance">
+            <div class="dashboard-card-heading"><div><h3>Route performance</h3><p>Fare totals by vehicle for today</p></div><span id="admin-date" class="date-badge"></span></div>
+            <div id="vehicle-earnings-chart" class="vehicle-earnings-chart" aria-live="polite"></div>
+          </article>
+          <form id="vehicle-form" class="dashboard-card vehicle-form">
+            <div><h3>Add vehicle / route</h3><p>Set up a route and its flat fare.</p></div>
             <label>Plate number<input name="plate_number" required placeholder="ABC-1234"></label>
             <label>Route name<input name="route_name" required placeholder="Terminal A - Poblacion Loop"></label>
             <label>Flat fare (₱)<input name="flat_fare" type="number" min="0.01" step="0.01" required></label>
             <button class="button" type="submit">Save vehicle</button>
           </form>
         </div>
-        <h3>Recent trips</h3><div id="recent-trips" class="table-wrap"></div>
+        <article class="dashboard-card recent-trips-card">
+          <div class="dashboard-card-heading"><div><h3>Recent trips</h3><p>Latest synced rides across all vehicles</p></div></div>
+          <div id="recent-trips" class="table-wrap"></div>
+        </article>
+        <div class="admin-secondary-data"><div class="dashboard-card"><div class="dashboard-card-heading"><div><h3>Vehicle details</h3><p>Rides and fares by vehicle today</p></div></div><div id="vehicle-earnings" class="table-wrap"></div></div></div>
       </section>
+          </div>
+        </div>
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. Secure camera access requires HTTPS or localhost.</footer>
-  <script src="/static/app.js?v=18"></script>
+  <script src="/static/app.js?v=19"></script>
 </body>
 </html>
