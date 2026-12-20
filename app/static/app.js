@@ -9,6 +9,46 @@ const storage = {
 const operatorKey = () => localStorage.getItem("operatorKey") || sessionStorage.getItem("operatorKey") || "";
 const auth = () => ({ "X-Operator-Key": operatorKey() });
 const money = (value) => `₱${Number(value).toFixed(2)}`;
+// Route checkpoints for the Golden Valley northbound corridor (Davao City ->
+// Panabo City -> Carmen -> Tagum City -> Mawab -> Nabunturan -> Montevista ->
+// Compostela -> New Bataan). Labels taps with City / Barangay / Purok instead
+// of raw coordinates. Mirrors PLACE_POINTS in app/main.py; the server
+// re-resolves from lat/lng, so this only needs to be close enough when offline.
+const PLACE_POINTS = [
+  { city: "Davao City", barangay: "Barangay 76-A Bucana", purok: "Purok 1", lat: 7.0562, lng: 125.6014 },
+  { city: "Panabo City", barangay: "Barangay Santo Nino", purok: "Purok 1", lat: 7.3087, lng: 125.6841 },
+  { city: "Carmen", barangay: "Barangay Ising", purok: "Purok 4", lat: 7.3596, lng: 125.7069 },
+  { city: "Tagum City", barangay: "Barangay Magugpo Poblacion", purok: "Purok 2", lat: 7.4475, lng: 125.8046 },
+  { city: "Mawab", barangay: "Barangay Poblacion", purok: "Purok 1", lat: 7.5090, lng: 125.9226 },
+  { city: "Nabunturan", barangay: "Barangay Poblacion", purok: "Purok 1", lat: 7.6078, lng: 125.9664 },
+  { city: "Montevista", barangay: "Barangay San Jose", purok: "Purok 3", lat: 7.7019, lng: 125.9844 },
+  { city: "Compostela", barangay: "Barangay Poblacion", purok: "Purok 2", lat: 7.6746, lng: 126.0853 },
+  { city: "New Bataan", barangay: "Barangay Cabinuangan", purok: "Purok 1", lat: 7.5483, lng: 126.1379 }
+];
+const UNKNOWN_LOCATION = "Unknown City, Unknown Barangay, Unknown Purok";
+
+function distanceKm(lat1, lng1, lat2, lng2) {
+  const toRad = (value) => (value * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6371.0088 * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+function resolvePlace(lat, lng) {
+  if (lat == null || lng == null || !PLACE_POINTS.length) {
+    return { city: "Unknown City", barangay: "Unknown Barangay", purok: "Unknown Purok", location_name: UNKNOWN_LOCATION };
+  }
+  const nearest = PLACE_POINTS.reduce((best, point) =>
+    distanceKm(lat, lng, point.lat, point.lng) < distanceKm(lat, lng, best.lat, best.lng) ? point : best
+  );
+  return { ...nearest, location_name: `${nearest.city}, ${nearest.barangay}, ${nearest.purok}` };
+}
+
+function locationArrow(origin, dest) {
+  if (!origin && !dest) return "—";
+  return `${origin || UNKNOWN_LOCATION} -> ${dest || UNKNOWN_LOCATION}`;
+}
 let audioContext = null;
 let roster = storage.get("tap-roster", []);
 let baseFare = storage.get("tap-base-fare", "");
@@ -333,6 +373,7 @@ function recordScan(pass) {
   }
   lastScans[cardUid] = now;
   storage.set("tap-last-scans", lastScans);
+  const place = resolvePlace(latestGps ? latestGps.lat : null, latestGps ? latestGps.lng : null);
   const event = {
     event_id: crypto.randomUUID(),
     card_uid: cardUid,
@@ -341,6 +382,9 @@ function recordScan(pass) {
     trip_id: activeBusTripId,
     lat: latestGps ? latestGps.lat : null,
     lng: latestGps ? latestGps.lng : null,
+    city: place.city,
+    barangay: place.barangay,
+    purok: place.purok,
     scanned_at: new Date().toISOString()
   };
   const isTapOn = !openTapRides[rideKey(activeBusId, activeBusTripId, cardUid)];
@@ -352,7 +396,7 @@ function recordScan(pass) {
   showScanFeedback(
     isTapOn ? "tap-on" : "tap-off",
     isTapOn ? `TAP ON${baseFare ? ` · ${money(baseFare)} Base` : ""}` : "TAP OFF · syncing…",
-    `Card: ${cardUid} · Active`,
+    `Card: ${cardUid} · ${place.location_name}`,
     isTapOn ? "Beep · Boarded" : "Beep · Alighting"
   );
   playTones(isTapOn ? [880] : [660, 990]);
@@ -360,6 +404,10 @@ function recordScan(pass) {
   void flushTapEvents();
   return true;
 }
+
+// The door reader keeps no manual-entry form, so the external DESFire reader /
+// native bridge feeds verified taps in through this entry point.
+window.recordScan = recordScan;
 
 async function flushTapEvents() {
   if (!tapQueue.length) return true;
@@ -393,7 +441,7 @@ async function flushTapEvents() {
         showScanFeedback(
           "tap-off",
           `TAP OFF · ${money(result.fare_amount)} fare`,
-          `Card: ${event.card_uid} · Balance ${money(result.balance)}${warning}`,
+          `${locationArrow(result.origin_location, result.dest_location)} · Balance ${money(result.balance)}${warning}`,
           "Beep · Alighted"
         );
       } else if (["invalid_pass", "inactive_card", "event_id_conflict"].includes(result.status)) {
@@ -642,7 +690,7 @@ async function loadAdmin() {
     }).join("")
     : '<p class="muted">Add a vehicle to see route performance here.</p>';
   $("#vehicle-earnings").innerHTML = table(["Plate", "Route", "Rides", "Fares"], summary.earnings_per_vehicle.map((row) => [row.plate_number, row.route_name, row.rides, money(row.fares)]));
-  $("#recent-trips").innerHTML = table(["Rider", "Card", "Vehicle", "Fare", "Scanned"], summary.recent_trips.map((row) => [row.full_name, formatCardNumber(row.card_id), row.vehicle_plate, money(row.fare), new Date(row.scanned_at).toLocaleString()]));
+  $("#recent-trips").innerHTML = table(["Rider", "Card", "Vehicle", "Trip", "Fare", "Scanned"], summary.recent_trips.map((row) => [row.full_name, formatCardNumber(row.card_id), row.vehicle_plate, locationArrow(row.origin_location, row.dest_location), money(row.fare), new Date(row.scanned_at).toLocaleString()]));
 }
 
 function table(headers, rows) {
@@ -1440,31 +1488,6 @@ $("#end-trip").addEventListener("click", async () => {
     await finishActiveTrip(activeBusId);
   } catch (error) {
     $("#offline-info").textContent = `Trip was not ended. ${error.message}`;
-  }
-});
-
-$("#manual-entry-toggle").addEventListener("click", () => {
-  const form = $("#manual-entry-form");
-  const open = form.hidden;
-  form.hidden = !open;
-  $("#manual-entry-toggle").setAttribute("aria-expanded", String(open));
-  if (open) $("#manual-entry-input").focus();
-});
-
-$("#manual-entry-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const uidInput = $("#manual-entry-input");
-  const tokenInput = $("#manual-token-input");
-  const cardUid = cleanCardUid(uidInput.value);
-  const secureToken = tokenInput.value.trim();
-  if (!cardUid) return;
-  if (window.AudioContext) {
-    audioContext = audioContext || new AudioContext();
-    audioContext.resume().catch((error) => console.warn("Audio feedback unavailable", error));
-  }
-  if (recordScan({ card_uid: cardUid, secure_token: secureToken })) {
-    uidInput.value = "";
-    tokenInput.value = "";
   }
 });
 

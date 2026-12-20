@@ -543,6 +543,9 @@ def test_toto_sync_sorts_events_and_retries_without_double_charging(client):
     assert results[1]["distance_km"] == round(expected_distance, 2)
     assert results[1]["fare_amount"] == f"{expected_fare:.2f}"
     assert results[1]["low_balance"] is False
+    assert results[0]["location_name"] == main.resolve_place(14.5995, 120.9842)["location_name"]
+    assert results[1]["origin_location"] == main.resolve_place(14.5995, 120.9842)["location_name"]
+    assert results[1]["dest_location"] == main.resolve_place(14.5547, 121.0244)["location_name"]
 
     retry = client.post(
         "/taps/sync",
@@ -566,6 +569,8 @@ def test_toto_sync_sorts_events_and_retries_without_double_charging(client):
     assert summary["fares_today"] == f"{expected_fare:.2f}"
     assert summary["rides_today"] == 1
     assert summary["recent_trips"][0]["vehicle_plate"] == "ABC-1234"
+    assert summary["recent_trips"][0]["origin_location"] == main.resolve_place(14.5995, 120.9842)["location_name"]
+    assert summary["recent_trips"][0]["dest_location"] == main.resolve_place(14.5547, 121.0244)["location_name"]
 
 
 def test_toto_fare_cap_allows_low_balance_and_flags_it(client):
@@ -599,12 +604,15 @@ def test_toto_fare_cap_allows_low_balance_and_flags_it(client):
     response = client.post("/taps/sync", headers=HEADERS, json=events)
     assert response.status_code == 200
     tap_off = response.json()["results"][1]
-    assert tap_off["fare_amount"] == "60.00"
+    expected_distance = main.haversine_km(14.5, 120.9, 15.5, 120.9)
+    expected_fare = main.calculate_toto_fare(expected_distance)
+    expected_fare_cents = int(expected_fare * 100)
+    assert tap_off["fare_amount"] == f"{expected_fare:.2f}"
     assert tap_off["low_balance"] is True
-    assert tap_off["balance"] == "-50.00"
+    assert tap_off["balance"] == main._cents_to_money(1000 - expected_fare_cents)
     with main._connect() as db:
         balance = db.execute("SELECT balance_cents FROM cards WHERE id = ?", (card["card_id"],)).fetchone()
-    assert balance["balance_cents"] == -5000
+    assert balance["balance_cents"] == 1000 - expected_fare_cents
 
 
 def test_toto_uses_base_fare_when_gps_is_missing(client):
@@ -637,6 +645,26 @@ def test_toto_uses_base_fare_when_gps_is_missing(client):
     tap_off = response.json()["results"][1]
     assert tap_off["distance_km"] is None
     assert tap_off["fare_amount"] == "15.00"
+    assert tap_off["location_name"] == main.UNKNOWN_LOCATION_NAME
+    assert tap_off["origin_location"] == main.UNKNOWN_LOCATION_NAME
+    assert tap_off["dest_location"] == main.UNKNOWN_LOCATION_NAME
+
+
+def test_resolve_place_maps_coordinates_and_falls_back():
+    assert main.resolve_place(None, None) == {
+        "city": "Unknown City",
+        "barangay": "Unknown Barangay",
+        "purok": "Unknown Purok",
+        "location_name": main.UNKNOWN_LOCATION_NAME,
+        "km": None,
+    }
+    point = main.PLACE_POINTS[0]
+    resolved = main.resolve_place(point["lat"], point["lng"])
+    assert resolved["city"] == point["city"]
+    assert resolved["barangay"] == point["barangay"]
+    assert resolved["purok"] == point["purok"]
+    assert resolved["km"] == point["km"]
+    assert resolved["location_name"] == f"{point['city']}, {point['barangay']}, {point['purok']}"
 
 
 def test_close_bus_trip_charges_open_rides_once(client):
@@ -663,7 +691,8 @@ def test_close_bus_trip_charges_open_rides_once(client):
     )
     assert response.status_code == 200
     assert response.json()["missed_tap_off_count"] == 1
-    assert response.json()["fare_amount"] == "60.00"
+    max_fare_cents = main._money_to_cents(main.MAX_ROUTE_FARE_PHP)
+    assert response.json()["fare_amount"] == f"{main.MAX_ROUTE_FARE_PHP:.2f}"
     again = client.post(
         "/trips/close",
         headers=HEADERS,
@@ -678,8 +707,8 @@ def test_close_bus_trip_charges_open_rides_once(client):
             (card["card_id"],),
         ).fetchone()["count"]
     assert trip["status"] == "missed_tap_off"
-    assert trip["fare_amount"] == 60
-    assert balance["balance_cents"] == 4000
+    assert trip["fare_amount"] == int(main.MAX_ROUTE_FARE_PHP)
+    assert balance["balance_cents"] == 10000 - max_fare_cents
     assert fares == 1
 
 

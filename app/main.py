@@ -46,7 +46,7 @@ def _environment_decimal(name: str, default: str) -> Decimal:
 BASE_FARE_PHP = _environment_decimal("BASE_FARE_PHP", "15.00")
 BASE_DISTANCE_KM = _environment_decimal("BASE_DISTANCE_KM", "5.0")
 PER_KM_RATE_PHP = _environment_decimal("PER_KM_RATE_PHP", "2.65")
-MAX_ROUTE_FARE_PHP = _environment_decimal("MAX_ROUTE_FARE_PHP", "60.00")
+MAX_ROUTE_FARE_PHP = _environment_decimal("MAX_ROUTE_FARE_PHP", "300.00")
 MIN_ALLOWED_BALANCE_PHP = _environment_decimal("MIN_ALLOWED_BALANCE_PHP", "-20.00")
 if (
     BASE_FARE_PHP < 0
@@ -115,6 +115,49 @@ def calculate_toto_fare(distance_km: float | None) -> Decimal:
         return BASE_FARE_PHP.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     fare = BASE_FARE_PHP + (distance - BASE_DISTANCE_KM) * PER_KM_RATE_PHP
     return min(fare, MAX_ROUTE_FARE_PHP).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+# Ordered route checkpoints for the Golden Valley northbound corridor
+# (Davao City -> Panabo City -> Carmen -> Tagum City -> Mawab -> Nabunturan ->
+# Montevista -> Compostela -> New Bataan). Used to turn internal GPS
+# coordinates into the rider-facing City / Barangay / Purok labels. `lat`/`lng`/
+# `km` stay internal-only (distance fares) and are never shown to riders.
+PLACE_POINTS: list[dict[str, Any]] = [
+    {"city": "Davao City", "barangay": "Barangay 76-A Bucana", "purok": "Purok 1", "lat": 7.0562, "lng": 125.6014, "km": Decimal("0.0")},
+    {"city": "Panabo City", "barangay": "Barangay Santo Nino", "purok": "Purok 1", "lat": 7.3087, "lng": 125.6841, "km": Decimal("32.0")},
+    {"city": "Carmen", "barangay": "Barangay Ising", "purok": "Purok 4", "lat": 7.3596, "lng": 125.7069, "km": Decimal("39.0")},
+    {"city": "Tagum City", "barangay": "Barangay Magugpo Poblacion", "purok": "Purok 2", "lat": 7.4475, "lng": 125.8046, "km": Decimal("55.0")},
+    {"city": "Mawab", "barangay": "Barangay Poblacion", "purok": "Purok 1", "lat": 7.5090, "lng": 125.9226, "km": Decimal("72.0")},
+    {"city": "Nabunturan", "barangay": "Barangay Poblacion", "purok": "Purok 1", "lat": 7.6078, "lng": 125.9664, "km": Decimal("85.0")},
+    {"city": "Montevista", "barangay": "Barangay San Jose", "purok": "Purok 3", "lat": 7.7019, "lng": 125.9844, "km": Decimal("97.0")},
+    {"city": "Compostela", "barangay": "Barangay Poblacion", "purok": "Purok 2", "lat": 7.6746, "lng": 126.0853, "km": Decimal("112.0")},
+    {"city": "New Bataan", "barangay": "Barangay Cabinuangan", "purok": "Purok 1", "lat": 7.5483, "lng": 126.1379, "km": Decimal("128.0")},
+]
+UNKNOWN_LOCATION_NAME = "Unknown City, Unknown Barangay, Unknown Purok"
+
+
+def resolve_place(lat: float | None, lng: float | None) -> dict[str, Any]:
+    """Map an internal GPS fix to the nearest known route checkpoint.
+
+    Riders and operators only ever see the returned ``City, Barangay, Purok``
+    label; the raw coordinates remain internal for distance-based fares.
+    """
+    if lat is None or lng is None or not PLACE_POINTS:
+        return {
+            "city": "Unknown City",
+            "barangay": "Unknown Barangay",
+            "purok": "Unknown Purok",
+            "location_name": UNKNOWN_LOCATION_NAME,
+            "km": None,
+        }
+    nearest = min(PLACE_POINTS, key=lambda point: haversine_km(lat, lng, point["lat"], point["lng"]))
+    return {
+        "city": nearest["city"],
+        "barangay": nearest["barangay"],
+        "purok": nearest["purok"],
+        "location_name": f"{nearest['city']}, {nearest['barangay']}, {nearest['purok']}",
+        "km": nearest["km"],
+    }
 
 
 CARD_UID_PATTERN = re.compile(r"^[0-9A-F]{8,20}$")
@@ -410,6 +453,10 @@ def _init_db() -> None:
                 trip_id TEXT NOT NULL,
                 lat DOUBLE PRECISION,
                 lng DOUBLE PRECISION,
+                city TEXT NOT NULL DEFAULT '',
+                barangay TEXT NOT NULL DEFAULT '',
+                purok TEXT NOT NULL DEFAULT '',
+                location_name TEXT NOT NULL DEFAULT '',
                 scanned_at {timestamp_type} NOT NULL
             );
             CREATE INDEX IF NOT EXISTS tap_events_card_scanned_at_idx
@@ -423,8 +470,16 @@ def _init_db() -> None:
                 tap_off_event_id UUID UNIQUE REFERENCES tap_events(event_id),
                 origin_lat DOUBLE PRECISION,
                 origin_lng DOUBLE PRECISION,
+                origin_city TEXT,
+                origin_barangay TEXT,
+                origin_purok TEXT,
+                origin_location TEXT,
                 dest_lat DOUBLE PRECISION,
                 dest_lng DOUBLE PRECISION,
+                dest_city TEXT,
+                dest_barangay TEXT,
+                dest_purok TEXT,
+                dest_location TEXT,
                 distance_km NUMERIC(8, 2),
                 fare_amount NUMERIC(10, 2),
                 status TEXT NOT NULL CHECK (status IN ('open', 'closed', 'missed_tap_off')),
@@ -452,6 +507,23 @@ def _init_db() -> None:
             db.execute("ALTER TABLE cards ADD COLUMN secure_token_hash TEXT")
         if "card_number" not in _table_columns(db, "cards"):
             db.execute("ALTER TABLE cards ADD COLUMN card_number TEXT")
+        tap_event_columns = _table_columns(db, "tap_events")
+        for column in ("city", "barangay", "purok", "location_name"):
+            if column not in tap_event_columns:
+                db.execute(f"ALTER TABLE tap_events ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+        for column in ("stop_id", "stop_index"):
+            if column in tap_event_columns:
+                db.execute(f"ALTER TABLE tap_events DROP COLUMN {column}")
+        trip_columns = _table_columns(db, "trips")
+        for column in (
+            "origin_city", "origin_barangay", "origin_purok", "origin_location",
+            "dest_city", "dest_barangay", "dest_purok", "dest_location",
+        ):
+            if column not in trip_columns:
+                db.execute(f"ALTER TABLE trips ADD COLUMN {column} TEXT")
+        for column in ("origin_stop_id", "dest_stop_id"):
+            if column in trip_columns:
+                db.execute(f"ALTER TABLE trips DROP COLUMN {column}")
         if db.postgres:
             db.execute("ALTER TABLE cards DROP CONSTRAINT IF EXISTS cards_balance_cents_check")
         else:
@@ -669,6 +741,9 @@ class TapEvent(BaseModel):
     trip_id: str = Field(min_length=1, max_length=64)
     lat: float | None = None
     lng: float | None = None
+    city: str | None = Field(default=None, max_length=120)
+    barangay: str | None = Field(default=None, max_length=120)
+    purok: str | None = Field(default=None, max_length=120)
     scanned_at: datetime
 
     @model_validator(mode="after")
@@ -1653,6 +1728,18 @@ def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
 
             bus_id = event.bus_id.strip()
             bus_trip_id = event.trip_id.strip()
+            location = resolve_place(event.lat, event.lng)
+            if event.city or event.barangay or event.purok:
+                city = (event.city or location["city"]).strip() or location["city"]
+                barangay = (event.barangay or location["barangay"]).strip() or location["barangay"]
+                purok = (event.purok or location["purok"]).strip() or location["purok"]
+                location = {
+                    "city": city,
+                    "barangay": barangay,
+                    "purok": purok,
+                    "location_name": f"{city}, {barangay}, {purok}",
+                    "km": location["km"],
+                }
             existing_event = db.execute(
                 "SELECT card_id, bus_id, trip_id FROM tap_events WHERE event_id = ?",
                 (event_id,),
@@ -1681,8 +1768,9 @@ def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
 
             inserted_event = db.execute(
                 "INSERT INTO tap_events "
-                "(event_id, card_id, bus_id, trip_id, lat, lng, scanned_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (event_id) DO NOTHING",
+                "(event_id, card_id, bus_id, trip_id, lat, lng, city, barangay, purok, "
+                "location_name, scanned_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (event_id) DO NOTHING",
                 (
                     event_id,
                     card_id,
@@ -1690,6 +1778,10 @@ def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
                     bus_trip_id,
                     event.lat,
                     event.lng,
+                    location["city"],
+                    location["barangay"],
+                    location["purok"],
+                    location["location_name"],
                     _db_timestamp(db, event.scanned_at),
                 ),
             ).rowcount
@@ -1715,8 +1807,9 @@ def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
                 inserted_trip = db.execute(
                     "INSERT INTO trips "
                     "(trip_id, card_id, bus_id, bus_trip_id, tap_on_event_id, "
-                    "origin_lat, origin_lng, status, started_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)",
+                    "origin_lat, origin_lng, origin_city, origin_barangay, origin_purok, "
+                    "origin_location, status, started_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)",
                     (
                         trip_uuid,
                         card_id,
@@ -1725,6 +1818,10 @@ def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
                         event_id,
                         event.lat,
                         event.lng,
+                        location["city"],
+                        location["barangay"],
+                        location["purok"],
+                        location["location_name"],
                         _db_timestamp(db, event.scanned_at),
                     ),
                 ).rowcount
@@ -1734,6 +1831,7 @@ def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
                     "event_id": event_id,
                     "status": "accepted",
                     "action": "tap_on",
+                    "location_name": location["location_name"],
                     "balance": _cents_to_money(card["balance_cents"]),
                     "low_balance": card["balance_cents"] < minimum_balance_cents,
                 })
@@ -1755,14 +1853,20 @@ def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
             fare_amount = calculate_toto_fare(distance_km)
             fare_cents = _money_to_cents(fare_amount)
             new_balance = card["balance_cents"] - fare_cents
+            origin_location = open_trip["origin_location"] or UNKNOWN_LOCATION_NAME
             trip_updated = db.execute(
                 "UPDATE trips SET tap_off_event_id = ?, dest_lat = ?, dest_lng = ?, "
+                "dest_city = ?, dest_barangay = ?, dest_purok = ?, dest_location = ?, "
                 "distance_km = ?, fare_amount = ?, status = 'closed', ended_at = ? "
                 "WHERE trip_id = ? AND status = 'open'",
                 (
                     event_id,
                     event.lat,
                     event.lng,
+                    location["city"],
+                    location["barangay"],
+                    location["purok"],
+                    location["location_name"],
                     round(distance_km, 2) if distance_km is not None else None,
                     fare_amount if db.postgres else str(fare_amount),
                     _db_timestamp(db, event.scanned_at),
@@ -1778,7 +1882,7 @@ def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
                 -fare_cents,
                 "fare",
                 idempotency_key,
-                f"GPS fare on bus {bus_id}",
+                f"{origin_location} -> {location['location_name']}",
                 event.scanned_at,
             )
             if not inserted_ledger:
@@ -1791,6 +1895,9 @@ def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
                 "event_id": event_id,
                 "status": "accepted",
                 "action": "tap_off",
+                "location_name": location["location_name"],
+                "origin_location": origin_location,
+                "dest_location": location["location_name"],
                 "distance_km": round(distance_km, 2) if distance_km is not None else None,
                 "fare_amount": _cents_to_money(fare_cents),
                 "balance": _cents_to_money(new_balance),
@@ -1906,7 +2013,8 @@ def admin_summary() -> dict[str, object]:
         recent = db.execute(
             "SELECT t.id, COALESCE(a.full_name, c.legacy_owner_name, c.id) AS full_name, "
             "COALESCE(c.card_number, c.id) AS card_id, "
-            "v.plate_number AS vehicle_plate, t.fare_cents, t.scanned_at "
+            "v.plate_number AS vehicle_plate, t.fare_cents, t.scanned_at, "
+            "NULL AS origin_location, NULL AS dest_location "
             "FROM card_trips t JOIN cards c ON c.id = t.card_id "
             "LEFT JOIN rider_accounts a ON a.id = c.user_id "
             "JOIN vehicles v ON v.id = t.vehicle_id "
@@ -1916,7 +2024,8 @@ def admin_summary() -> dict[str, object]:
             "SELECT t.trip_id AS id, COALESCE(a.full_name, c.legacy_owner_name, c.id) AS full_name, "
             "COALESCE(c.card_number, c.id) AS card_id, t.bus_id AS vehicle_plate, "
             + fare_cents_expression
-            + " AS fare_cents, t.ended_at AS scanned_at FROM trips t "
+            + " AS fare_cents, t.ended_at AS scanned_at, "
+            "t.origin_location, t.dest_location FROM trips t "
             "JOIN cards c ON c.id = t.card_id "
             "LEFT JOIN rider_accounts a ON a.id = c.user_id "
             "WHERE t.status IN ('closed', 'missed_tap_off') "
@@ -1974,6 +2083,8 @@ def admin_summary() -> dict[str, object]:
                 "full_name": row["full_name"],
                 "card_id": row["card_id"],
                 "vehicle_plate": row["vehicle_plate"],
+                "origin_location": row["origin_location"] or "",
+                "dest_location": row["dest_location"] or "",
                 "fare": _cents_to_money(row["fare_cents"]),
                 "scanned_at": row["scanned_at"],
             }

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=33">
+  <link rel="stylesheet" href="/static/styles.css?v=35">
 </head>
 <body>
   <header class="topbar">
@@ -306,12 +306,6 @@
             </div>
             <p id="offline-info" class="driver-note">Download the active-card list while online before starting your route. GPS taps sync automatically.</p>
             <button id="end-trip" class="button driver-end-trip" type="button">End Trip</button>
-            <button id="manual-entry-toggle" class="button secondary driver-manual-toggle" type="button" aria-expanded="false" aria-controls="manual-entry-form">Manual Entry</button>
-            <form id="manual-entry-form" class="driver-manual-form" hidden>
-              <label>Card UID<input id="manual-entry-input" name="card_uid" placeholder="04A1B2C3D4E5F6" autocomplete="off" autocapitalize="characters"></label>
-              <label>Secure token<input id="manual-token-input" name="secure_token" placeholder="Read from the card" autocomplete="off"></label>
-              <button class="button" type="submit">Apply tap</button>
-            </form>
           </div>
         </div>
       </section>
@@ -337,7 +331,7 @@
           <form id="vehicle-form" class="dashboard-card vehicle-form">
             <div><h3>Add vehicle / route</h3><p>Set up a route and its flat fare.</p></div>
             <label>Plate number<input name="plate_number" required placeholder="ABC-1234"></label>
-            <label>Route name<input name="route_name" required placeholder="Terminal A - Poblacion Loop"></label>
+            <label>Route name<input name="route_name" required placeholder="DAVAO CITY TO NEW BATAAN"></label>
             <label>Flat fare (₱)<input name="flat_fare" type="number" min="0.01" step="0.01" required></label>
             <button class="button" type="submit">Save vehicle</button>
           </form>
@@ -353,6 +347,6 @@
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. DESFire taps require the companion NFC reader.</footer>
-  <script src="/static/app.js?v=33"></script>
+  <script src="/static/app.js?v=35"></script>
 </body>
 </html>
