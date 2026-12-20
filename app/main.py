@@ -499,6 +499,7 @@ def _init_db() -> None:
                 discount_rate NUMERIC(5, 4) NOT NULL DEFAULT 0.0200,
                 load_quota_cents BIGINT NOT NULL DEFAULT 0 CHECK (load_quota_cents >= 0),
                 is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+                pin_hash TEXT NOT NULL DEFAULT '',
                 created_at {timestamp_type} NOT NULL
             );
             CREATE TABLE IF NOT EXISTS agent_float_purchases (
@@ -512,6 +513,13 @@ def _init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS agent_float_purchases_agent_idx
                 ON agent_float_purchases(agent_id, created_at DESC);
+            CREATE TABLE IF NOT EXISTS agent_sessions (
+                token_hash TEXT PRIMARY KEY,
+                agent_id TEXT NOT NULL REFERENCES reload_agents(agent_id) ON DELETE CASCADE,
+                expires_at {timestamp_type} NOT NULL,
+                created_at {timestamp_type} NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS agent_sessions_agent_id_idx ON agent_sessions(agent_id);
             """
         )
         if "google_sub" not in _table_columns(db, "rider_accounts"):
@@ -528,6 +536,8 @@ def _init_db() -> None:
             db.execute("ALTER TABLE cards ADD COLUMN secure_token_hash TEXT")
         if "card_number" not in _table_columns(db, "cards"):
             db.execute("ALTER TABLE cards ADD COLUMN card_number TEXT")
+        if "pin_hash" not in _table_columns(db, "reload_agents"):
+            db.execute("ALTER TABLE reload_agents ADD COLUMN pin_hash TEXT NOT NULL DEFAULT ''")
         tap_event_columns = _table_columns(db, "tap_events")
         for column in ("city", "barangay", "purok", "location_name"):
             if column not in tap_event_columns:
@@ -690,6 +700,30 @@ def require_operator_key(
 
 Operator = Depends(require_operator_key)
 
+AGENT_SESSION_HOURS = 12
+
+
+def require_agent(authorization: str | None = Header(default=None)) -> str:
+    """Resolve the signed-in sari-sari store agent from its Bearer session token."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Agent login required")
+    token = authorization.removeprefix("Bearer ").strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="Agent login required")
+    with _connect() as db:
+        row = db.execute(
+            "SELECT a.agent_id FROM agent_sessions s "
+            "JOIN reload_agents a ON a.agent_id = s.agent_id "
+            "WHERE s.token_hash = ? AND s.expires_at > ? AND a.is_active = 1",
+            (_hash_session_token(token), _db_timestamp(db, datetime.now(timezone.utc))),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=401, detail="Session expired or agent disabled")
+    return row["agent_id"]
+
+
+Agent = Depends(require_agent)
+
 
 class RiderRegistration(BaseModel):
     email: str = Field(min_length=3, max_length=254)
@@ -741,6 +775,16 @@ class ReloadAgentCreate(BaseModel):
     store_name: str = Field(min_length=1, max_length=120)
     location_name: str = Field(min_length=1, max_length=200)
     discount_rate: Decimal = Field(default=Decimal("0.0200"), ge=0, le=1)
+    pin: str | None = Field(default=None, min_length=4, max_length=64)
+
+
+class AgentPinReset(BaseModel):
+    pin: str = Field(min_length=4, max_length=64)
+
+
+class AgentLoginRequest(BaseModel):
+    agent_id: str = Field(min_length=3, max_length=60)
+    pin: str = Field(min_length=4, max_length=64)
 
 
 class FloatPurchaseRequest(BaseModel):
@@ -749,9 +793,8 @@ class FloatPurchaseRequest(BaseModel):
     face_value: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
 
 
-class AgentTopUpRequest(BaseModel):
+class ScopedTopUpRequest(BaseModel):
     reference_id: str = Field(min_length=4, max_length=80)
-    agent_id: str = Field(min_length=1, max_length=80)
     card_id: str = Field(min_length=1, max_length=40)
     amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
 
@@ -949,6 +992,11 @@ def home() -> FileResponse:
 @app.get("/staff", include_in_schema=False)
 def staff_portal() -> FileResponse:
     return FileResponse(ROOT / "static" / "index.html")
+
+
+@app.get("/agent", include_in_schema=False)
+def agent_portal() -> FileResponse:
+    return FileResponse(ROOT / "static" / "agent.html")
 
 
 @app.get("/health")
@@ -1611,19 +1659,91 @@ def create_reload_agent(payload: ReloadAgentCreate) -> dict[str, object]:
             raise HTTPException(status_code=409, detail="Reload agent already exists")
         db.execute(
             "INSERT INTO reload_agents "
-            "(agent_id, store_name, location_name, discount_rate, load_quota_cents, is_active, created_at) "
-            "VALUES (?, ?, ?, ?, 0, 1, ?)",
+            "(agent_id, store_name, location_name, discount_rate, load_quota_cents, is_active, pin_hash, created_at) "
+            "VALUES (?, ?, ?, ?, 0, 1, ?, ?)",
             (
                 agent_id,
                 payload.store_name.strip(),
                 payload.location_name.strip(),
                 payload.discount_rate if db.postgres else str(payload.discount_rate),
+                _hash_secret(payload.pin) if payload.pin else "",
                 _db_timestamp(db, datetime.now(timezone.utc)),
             ),
         )
         db.commit()
         row = _agent_row(db, agent_id)
     return {"status": "created", **_agent_payload(row)}
+
+
+@app.post("/agents/{agent_id}/pin", dependencies=[Operator])
+def reset_agent_pin(agent_id: str, payload: AgentPinReset) -> dict[str, str]:
+    agent_id = agent_id.strip()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if _agent_row(db, agent_id) is None:
+            raise HTTPException(status_code=404, detail="Reload agent not found")
+        db.execute(
+            "UPDATE reload_agents SET pin_hash = ? WHERE agent_id = ?",
+            (_hash_secret(payload.pin), agent_id),
+        )
+        db.commit()
+    return {"status": "pin_updated", "agent_id": agent_id}
+
+
+@app.post("/agents/login")
+def agent_login(payload: AgentLoginRequest) -> dict[str, object]:
+    agent_id = payload.agent_id.strip()
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(hours=AGENT_SESSION_HOURS)
+    with _connect() as db:
+        agent = _agent_row(db, agent_id)
+        if (
+            agent is None
+            or not agent["is_active"]
+            or not agent["pin_hash"]
+            or not _verify_secret(payload.pin, agent["pin_hash"])
+        ):
+            raise HTTPException(status_code=401, detail="Invalid agent ID or PIN")
+        token = secrets.token_urlsafe(32)
+        db.execute(
+            "INSERT INTO agent_sessions (token_hash, agent_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+            (_hash_session_token(token), agent_id, _db_timestamp(db, expires_at), _db_timestamp(db, now)),
+        )
+        db.commit()
+    return {
+        "access_token": token,
+        "agent_id": agent["agent_id"],
+        "store_name": agent["store_name"],
+        "location_name": agent["location_name"],
+        "load_quota": _cents_to_money(agent["load_quota_cents"]),
+        "expires_at": expires_at.replace(microsecond=0).isoformat(),
+    }
+
+
+@app.post("/agents/logout")
+def agent_logout(authorization: str | None = Header(default=None)) -> dict[str, str]:
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.removeprefix("Bearer ").strip()
+        if token:
+            with _connect() as db:
+                db.execute("DELETE FROM agent_sessions WHERE token_hash = ?", (_hash_session_token(token),))
+                db.commit()
+    return {"status": "logged_out"}
+
+
+@app.get("/agents/me")
+def agent_me(agent_id: str = Agent) -> dict[str, object]:
+    with _connect() as db:
+        agent = _agent_row(db, agent_id)
+    if agent is None:
+        raise HTTPException(status_code=401, detail="Session expired or agent disabled")
+    return {
+        "agent_id": agent["agent_id"],
+        "store_name": agent["store_name"],
+        "location_name": agent["location_name"],
+        "load_quota": _cents_to_money(agent["load_quota_cents"]),
+        "is_active": bool(agent["is_active"]),
+    }
 
 
 @app.get("/agents", dependencies=[Operator])
@@ -1690,13 +1810,12 @@ def add_agent_float(payload: FloatPurchaseRequest) -> dict[str, object]:
     }
 
 
-@app.post("/cards/topup", dependencies=[Operator])
-def agent_topup_card(payload: AgentTopUpRequest) -> dict[str, object]:
+@app.post("/cards/topup")
+def agent_topup_card(payload: ScopedTopUpRequest, agent_id: str = Agent) -> dict[str, object]:
     amount = _money_to_cents(payload.amount)
     if amount <= 0:
         raise HTTPException(status_code=422, detail="Load amount must be greater than zero")
     reference_id = payload.reference_id.strip()
-    agent_id = payload.agent_id.strip()
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
         card = _find_card(db, payload.card_id, lock=True)

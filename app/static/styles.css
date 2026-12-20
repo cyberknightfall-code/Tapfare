@@ -124,8 +124,6 @@ main{max-width:1180px;padding-top:34px}
 .preset-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:4px 0 2px}
 .preset-load{padding:10px 8px;font-weight:800}
 .preset-load:disabled{opacity:.5;cursor:wait}
-.agent-quota{margin:2px 0 0;font-size:12.5px;font-weight:700;color:#49621c}
-.agent-quota:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#8bb02c;margin-right:7px}
 input,select{
   border-color:#d6e2da;
   border-radius:10px;
@@ -2023,3 +2021,13 @@ body.rider-mode .session-loading{
   .batch-print-sheet.print-target .batch-card .tapcard-back{border-radius:6px}
   .batch-print-sheet.print-target .claim-batch-code{font-size:22px}
 }
+body.agent-mode main{max-width:560px}
+.agent-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.agent-store{font-size:20px;font-weight:800;color:var(--green);margin:4px 0 0;letter-spacing:-.4px}
+.agent-location{margin:3px 0 0;color:var(--muted);font-size:13px}
+.agent-quota-lg{margin:14px 0 0;font-size:15px;font-weight:800;color:#3f6a1f;display:flex;align-items:center}
+.agent-quota-lg:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#8bb02c;margin-right:8px}
+.agent-console{display:grid;gap:16px}
+.agent-card-target{font-weight:800;letter-spacing:.5px}
+#agent-signout{margin-left:auto}
+

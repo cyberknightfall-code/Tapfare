@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=38">
+  <link rel="stylesheet" href="/static/styles.css?v=39">
 </head>
 <body>
   <header class="topbar">
@@ -242,29 +242,25 @@
             <label>Cashier name<input name="cashier_name" maxlength="120" value="Cashier"></label>
             <button class="button" type="submit">Confirm load</button>
           </form>
-          <form id="agent-load-form" class="form-card">
-            <h3>Sari-sari store load</h3>
-            <p class="muted">Partner stores sell load at a wholesale discount. Each load is capped by the store's remaining float quota.</p>
-            <label>Store agent<select name="agent_id" id="agent-load-agent" required></select></label>
-            <label>Card ID<input name="card_id" required placeholder="SC-2C5B-GDC4" autocomplete="off"></label>
-            <div class="preset-grid" role="group" aria-label="Preset load amounts">
-              <button type="button" class="button light preset-load" data-amount="50">₱50</button>
-              <button type="button" class="button light preset-load" data-amount="100">₱100</button>
-              <button type="button" class="button light preset-load" data-amount="200">₱200</button>
-              <button type="button" class="button light preset-load" data-amount="500">₱500</button>
-            </div>
-            <p class="agent-quota" id="agent-load-quota">Store quota: ₱0.00</p>
-            <div id="agent-load-result" class="result" aria-live="polite"></div>
-          </form>
           <form id="agent-float-form" class="form-card">
             <h3>Register / buy store float</h3>
-            <p class="muted">Register a new partner store, or buy more float for an existing one. Float is sold at the store's discount rate.</p>
+            <p class="muted">Register a new partner store, or buy more float for an existing one. Float is sold at the store's discount rate. Store phones sign in at <b>/agent</b> with the Agent ID and PIN.</p>
             <label>Store agent<select name="agent_id" id="agent-float-agent"><option value="">New store…</option></select></label>
             <label>Store name<input name="store_name" maxlength="120" placeholder="Only for a new store"></label>
             <label>Location<input name="location_name" maxlength="200" placeholder="City, Barangay, Purok"></label>
             <label>Discount rate<input name="discount_rate" type="number" min="0" max="1" step="0.0001" value="0.02"></label>
+            <label>Store PIN<input name="pin" type="password" minlength="4" maxlength="64" placeholder="Only for a new store"></label>
             <label>Float face value (₱)<input name="face_value" type="number" min="0.01" step="0.01" required></label>
             <button class="button" type="submit">Buy float</button>
+            <div id="agent-float-result" class="result" aria-live="polite"></div>
+          </form>
+          <form id="agent-pin-form" class="form-card">
+            <h3>Reset a store PIN</h3>
+            <p class="muted">Issue a partner store a new PIN. Existing sign-in sessions stay valid until they expire.</p>
+            <label>Store agent<select name="agent_id" id="agent-pin-agent" required></select></label>
+            <label>New PIN<input name="pin" type="password" minlength="4" maxlength="64" required></label>
+            <button class="button secondary" type="submit">Reset PIN</button>
+            <div id="agent-pin-result" class="result" aria-live="polite"></div>
           </form>
         </div>
         <div id="batch-result" class="result" aria-live="polite"></div>
@@ -371,6 +367,6 @@
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. DESFire taps require the companion NFC reader.</footer>
-  <script src="/static/app.js?v=38"></script>
+  <script src="/static/app.js?v=39"></script>
 </body>
 </html>

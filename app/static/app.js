@@ -69,7 +69,6 @@ let topupFingerprint = "";
 let topupIdempotencyKey = "";
 let inventoryOffset = 0;
 let agents = [];
-let agentLoadRefId = "";
 const INVENTORY_PAGE_SIZE = 20;
 const RIDER_VIEWS = ["home", "card", "activity", "profile"];
 const RIDER_ACTIVITY_PAGE = 20;
@@ -540,45 +539,27 @@ function setStaffAccess(enabled) {
   }
 }
 
-function newAgentReferenceId() {
-  return `LOAD-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-}
-
 function renderAgentOptions() {
-  const loadSelect = $("#agent-load-agent");
   const floatSelect = $("#agent-float-agent");
+  const pinSelect = $("#agent-pin-agent");
   const active = agents.filter((agent) => agent.is_active);
-  const previousLoad = loadSelect.value;
-  loadSelect.innerHTML = active.length
-    ? ""
-    : '<option value="">No store agents yet</option>';
-  active.forEach((agent) => {
-    const option = document.createElement("option");
-    option.value = agent.agent_id;
-    option.textContent = `${agent.store_name} · ${agent.location_name}`;
-    loadSelect.append(option);
-  });
-  if (active.some((agent) => agent.agent_id === previousLoad)) loadSelect.value = previousLoad;
+  const previousFloat = floatSelect.value;
+  const previousPin = pinSelect.value;
   floatSelect.innerHTML = '<option value="">New store…</option>';
+  pinSelect.innerHTML = active.length ? "" : '<option value="">No store agents yet</option>';
   active.forEach((agent) => {
-    const option = document.createElement("option");
-    option.value = agent.agent_id;
-    option.textContent = `${agent.store_name} · ${agent.agent_id}`;
-    floatSelect.append(option);
+    const label = `${agent.store_name} · ${agent.agent_id}`;
+    const floatOption = document.createElement("option");
+    floatOption.value = agent.agent_id;
+    floatOption.textContent = label;
+    floatSelect.append(floatOption);
+    const pinOption = document.createElement("option");
+    pinOption.value = agent.agent_id;
+    pinOption.textContent = label;
+    pinSelect.append(pinOption);
   });
-  updateAgentQuota(loadSelect.value);
-}
-
-function updateAgentQuota(agentId, remaining) {
-  const label = $("#agent-load-quota");
-  if (remaining !== undefined) {
-    label.textContent = `Store quota: ${money(remaining)}`;
-    const agent = agents.find((item) => item.agent_id === agentId);
-    if (agent) agent.load_quota = remaining;
-    return;
-  }
-  const agent = agents.find((item) => item.agent_id === agentId);
-  label.textContent = `Store quota: ${agent ? money(agent.load_quota) : "₱0.00"}`;
+  if (active.some((agent) => agent.agent_id === previousFloat)) floatSelect.value = previousFloat;
+  if (active.some((agent) => agent.agent_id === previousPin)) pinSelect.value = previousPin;
 }
 
 async function loadAgents() {
@@ -588,42 +569,6 @@ async function loadAgents() {
     agents = [];
   }
   renderAgentOptions();
-}
-
-async function submitAgentLoad(amount, button) {
-  const form = $("#agent-load-form");
-  const result = $("#agent-load-result");
-  const agentId = form.agent_id.value;
-  const cardId = form.card_id.value.trim();
-  if (!agentId) {
-    showNotice(result, "Choose a store agent first.", "error");
-    return;
-  }
-  if (!cardId) {
-    showNotice(result, "Enter the rider's Card ID.", "error");
-    return;
-  }
-  if (button) button.disabled = true;
-  if (!agentLoadRefId) agentLoadRefId = newAgentReferenceId();
-  try {
-    const data = await request("/cards/topup", {
-      method: "POST",
-      body: JSON.stringify({ reference_id: agentLoadRefId, agent_id: agentId, card_id: cardId, amount: String(amount) })
-    }, true);
-    agentLoadRefId = newAgentReferenceId();
-    updateAgentQuota(agentId, data.remaining_quota);
-    showNotice(result, `+${money(data.amount)} · New balance ${money(data.balance)} · Ref ${data.reference_id}`);
-    try {
-      await loadCardInventory(inventoryOffset);
-      await loadAdmin();
-    } catch (error) {
-      showNotice(result, `Load completed, but the dashboard refresh failed: ${error.message}`, "error");
-    }
-  } catch (error) {
-    showNotice(result, error.message, "error");
-  } finally {
-    if (button) button.disabled = false;
-  }
 }
 
 async function submitAgentFloat(formElement) {
@@ -637,13 +582,17 @@ async function submitAgentFloat(formElement) {
       if (!fields.store_name.trim() || !fields.location_name.trim()) {
         throw new Error("Enter a store name and location to register a new store.");
       }
+      if ((fields.pin || "").length < 4) {
+        throw new Error("Set a PIN of at least 4 characters for the new store.");
+      }
       const created = await request("/agents", {
         method: "POST",
         body: JSON.stringify({
           agent_id: `STORE-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
           store_name: fields.store_name.trim(),
           location_name: fields.location_name.trim(),
-          discount_rate: fields.discount_rate || "0.0200"
+          discount_rate: fields.discount_rate || "0.0200",
+          pin: fields.pin
         })
       }, true);
       agentId = created.agent_id;
@@ -661,6 +610,30 @@ async function submitAgentFloat(formElement) {
     button.disabled = false;
   }
 }
+
+async function submitAgentPin(formElement) {
+  const result = $("#agent-pin-result");
+  const fields = Object.fromEntries(new FormData(formElement));
+  const button = formElement.querySelector("button[type=submit]");
+  if (!fields.agent_id) {
+    showNotice(result, "Choose a store agent first.", "error");
+    return;
+  }
+  button.disabled = true;
+  try {
+    await request(`/agents/${encodeURIComponent(fields.agent_id)}/pin`, {
+      method: "POST",
+      body: JSON.stringify({ pin: fields.pin })
+    }, true);
+    showNotice(result, "PIN updated. The store can sign in with the new PIN.");
+    formElement.reset();
+  } catch (error) {
+    showNotice(result, error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 
 function showStaffSection(sectionId) {
   const validSections = ["cashier", "driver", "admin"];
@@ -1560,18 +1533,14 @@ $("#topup-form").addEventListener("submit", async (event) => {
   }
 });
 
-$("#agent-load-form").addEventListener("click", (event) => {
-  const preset = event.target.closest("button.preset-load");
-  if (preset) void submitAgentLoad(preset.dataset.amount, preset);
-});
-
-$("#agent-load-agent").addEventListener("change", (event) => {
-  updateAgentQuota(event.target.value);
-});
-
 $("#agent-float-form").addEventListener("submit", (event) => {
   event.preventDefault();
   void submitAgentFloat(event.currentTarget);
+});
+
+$("#agent-pin-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void submitAgentPin(event.currentTarget);
 });
 
 $("#download-roster").addEventListener("click", async () => {

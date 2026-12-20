@@ -62,6 +62,7 @@ def add_vehicle(client, plate="ABC-1234", fare="15.00"):
 def test_staff_portal_is_separate_from_rider_home(client):
     rider_page = client.get("/")
     staff_page = client.get("/staff")
+    agent_page = client.get("/agent")
 
     assert rider_page.status_code == 200
     assert staff_page.status_code == 200
@@ -69,6 +70,10 @@ def test_staff_portal_is_separate_from_rider_home(client):
     assert 'id="staff-access" class="panel" hidden' in rider_page.text
     assert 'id="rider-auth" hidden' in rider_page.text
     assert staff_page.text == rider_page.text
+
+    assert agent_page.status_code == 200
+    assert 'id="agent-login-form"' in agent_page.text
+    assert "OPERATOR_API_KEY" not in agent_page.text
 
 
 def sync_trip(client, card, plate="ABC-1234", trip_id=None):
@@ -862,7 +867,10 @@ def test_postgres_adapter_translates_placeholders_and_transaction_start():
     ]
 
 
-def register_agent(client, agent_id="STORE-DAVAO-01", discount="0.0200"):
+AGENT_PIN = "246810"
+
+
+def register_agent(client, agent_id="STORE-DAVAO-01", discount="0.0200", pin=AGENT_PIN):
     return client.post(
         "/agents",
         headers=HEADERS,
@@ -871,8 +879,13 @@ def register_agent(client, agent_id="STORE-DAVAO-01", discount="0.0200"):
             "store_name": "Nena Sari-Sari",
             "location_name": "Davao City, Barangay 76-A Bucana, Purok 1",
             "discount_rate": discount,
+            "pin": pin,
         },
     )
+
+
+def agent_login(client, agent_id="STORE-DAVAO-01", pin=AGENT_PIN):
+    return client.post("/agents/login", json={"agent_id": agent_id, "pin": pin})
 
 
 def buy_float(client, agent_id, face_value, reference=None):
@@ -887,13 +900,14 @@ def buy_float(client, agent_id, face_value, reference=None):
     )
 
 
-def agent_load(client, agent_id, card_id, amount, reference=None):
+def agent_load(client, agent_id, card_id, amount, reference=None, token=None):
+    if token is None:
+        token = agent_login(client, agent_id).json()["access_token"]
     return client.post(
         "/cards/topup",
-        headers=HEADERS,
+        headers={"Authorization": f"Bearer {token}"},
         json={
             "reference_id": reference or f"LOAD-{uuid.uuid4().hex[:8]}",
-            "agent_id": agent_id,
             "card_id": card_id,
             "amount": amount,
         },
@@ -930,6 +944,7 @@ def test_agent_load_deducts_quota_atomically_and_credits_card(client):
 
     first = agent_load(client, "STORE-DAVAO-01", card["card_number"], "50.00", "LOAD-0001").json()
     assert first["status"] == "credited"
+    assert first["agent_id"] == "STORE-DAVAO-01"
     assert first["balance"] == "50.00"
     assert first["remaining_quota"] == "50.00"
 
@@ -969,4 +984,80 @@ def test_agent_load_reference_appears_in_rider_activity(client):
     assert activity[0]["kind"] == "load"
     assert activity[0]["reference_id"] == "LOAD-RIDER1"
     assert activity[0]["amount"] == "50.00"
+
+
+def test_agent_login_issues_scoped_session_and_logout_revokes_it(client):
+    register_agent(client, pin="135790")
+    buy_float(client, "STORE-DAVAO-01", "500.00")
+
+    bad = agent_login(client, "STORE-DAVAO-01", "000000")
+    assert bad.status_code == 401
+    assert agent_login(client, "STORE-MISSING", "135790").status_code == 401
+
+    login = agent_login(client, "STORE-DAVAO-01", "135790").json()
+    assert login["agent_id"] == "STORE-DAVAO-01"
+    assert login["store_name"] == "Nena Sari-Sari"
+    assert login["location_name"] == "Davao City, Barangay 76-A Bucana, Purok 1"
+    assert login["load_quota"] == "500.00"
+    token = login["access_token"]
+
+    me = client.get("/agents/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.status_code == 200
+    assert me.json()["load_quota"] == "500.00"
+
+    assert client.post("/agents/logout", headers={"Authorization": f"Bearer {token}"}).json() == {"status": "logged_out"}
+    assert client.get("/agents/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_agent_topup_requires_session_and_ignores_client_agent_id(client):
+    card = issue_card(client).json()
+    register_agent(client, "STORE-DAVAO-01")
+    register_agent(client, "STORE-CDO-02")
+    buy_float(client, "STORE-DAVAO-01", "100.00")
+    buy_float(client, "STORE-CDO-02", "100.00")
+
+    assert client.post("/cards/topup", headers=HEADERS, json={
+        "reference_id": "LOAD-NOAUTH", "card_id": card["card_number"], "amount": "10.00",
+    }).status_code == 401
+
+    token = agent_login(client, "STORE-DAVAO-01").json()["access_token"]
+    spoof = client.post(
+        "/cards/topup",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "reference_id": "LOAD-SPOOF",
+            "agent_id": "STORE-CDO-02",
+            "card_id": card["card_number"],
+            "amount": "10.00",
+        },
+    )
+    assert spoof.status_code == 200
+    assert spoof.json()["agent_id"] == "STORE-DAVAO-01"
+
+    quotas = {agent["agent_id"]: agent["load_quota"] for agent in client.get("/agents", headers=HEADERS).json()}
+    assert quotas["STORE-DAVAO-01"] == "90.00"
+    assert quotas["STORE-CDO-02"] == "100.00"
+
+
+def test_agent_float_and_pin_reset_are_operator_only(client):
+    register_agent(client, pin="111111")
+    token = agent_login(client, "STORE-DAVAO-01", "111111").json()["access_token"]
+    agent_auth = {"Authorization": f"Bearer {token}"}
+
+    assert client.post("/agents/float", headers=agent_auth, json={
+        "reference_id": "FLOAT-DENY", "agent_id": "STORE-DAVAO-01", "face_value": "100.00",
+    }).status_code == 401
+    assert client.post("/agents", headers=agent_auth, json={
+        "agent_id": "STORE-X", "store_name": "X", "location_name": "Y",
+    }).status_code == 401
+    assert client.post("/agents/STORE-DAVAO-01/pin", headers=agent_auth, json={
+        "pin": "999999",
+    }).status_code == 401
+
+    reset = client.post("/agents/STORE-DAVAO-01/pin", headers=HEADERS, json={"pin": "555555"})
+    assert reset.status_code == 200
+    assert agent_login(client, "STORE-DAVAO-01", "111111").status_code == 401
+    assert agent_login(client, "STORE-DAVAO-01", "555555").status_code == 200
+    assert client.post("/agents/STORE-MISSING/pin", headers=HEADERS, json={"pin": "555555"}).status_code == 404
+
 

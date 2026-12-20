@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#123c36">
+  <title>TAP Fare · Store Agent</title>
+  <link rel="stylesheet" href="/static/styles.css?v=39">
+</head>
+<body class="agent-mode">
+  <header class="topbar">
+    <a class="brand" href="/agent">TAP<span>FARE</span></a>
+    <nav aria-label="Store agent"></nav>
+    <button id="agent-signout" class="button secondary" type="button" hidden>Sign out</button>
+  </header>
+
+  <main>
+    <section id="agent-login" class="form-card">
+      <p class="eyebrow">PARTNER STORE</p>
+      <h3>Store agent sign in</h3>
+      <p class="muted">Use the Agent ID and PIN issued to your sari-sari store. Loads are limited to your store's remaining float.</p>
+      <form id="agent-login-form">
+        <label>Agent ID<input name="agent_id" required autocomplete="username" placeholder="STORE-DAVAO-01"></label>
+        <label>PIN<input name="pin" type="password" required minlength="4" maxlength="64" autocomplete="current-password" placeholder="••••••"></label>
+        <button class="button" type="submit">Sign in</button>
+      </form>
+      <div id="agent-login-result" class="result" aria-live="polite"></div>
+    </section>
+
+    <section id="agent-console" class="agent-console" hidden>
+      <div class="form-card">
+        <div class="agent-panel-head">
+          <div>
+            <p class="eyebrow">STORE AGENT</p>
+            <p class="agent-store" id="agent-store-name">—</p>
+            <p class="agent-location" id="agent-store-location">—</p>
+          </div>
+          <span class="agent-card-target" aria-hidden="true">NFC</span>
+        </div>
+        <p class="agent-quota-lg" id="agent-quota-label">Store quota: ₱0.00</p>
+      </div>
+
+      <form id="agent-load-form" class="form-card">
+        <h3>Load a rider card</h3>
+        <p class="muted">Tap the rider's DESFire EV3 card on your reader, then choose a load amount.</p>
+        <label>Card ID<input name="card_id" required placeholder="SC-2C5B-GDC4" autocomplete="off"></label>
+        <div class="preset-grid" role="group" aria-label="Preset load amounts">
+          <button type="button" class="button light preset-load" data-amount="50">₱50</button>
+          <button type="button" class="button light preset-load" data-amount="100">₱100</button>
+          <button type="button" class="button light preset-load" data-amount="200">₱200</button>
+          <button type="button" class="button light preset-load" data-amount="500">₱500</button>
+        </div>
+        <div id="agent-load-result" class="result" aria-live="polite"></div>
+      </form>
+    </section>
+  </main>
+  <script src="/static/agent.js?v=39"></script>
+</body>
+</html>
