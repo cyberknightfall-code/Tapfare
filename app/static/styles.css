@@ -121,6 +121,11 @@ main{max-width:1180px;padding-top:34px}
   background:linear-gradient(90deg,transparent,rgba(255,255,255,.98),transparent);
 }
 .form-card h3{color:#153c34}
+.preset-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:4px 0 2px}
+.preset-load{padding:10px 8px;font-weight:800}
+.preset-load:disabled{opacity:.5;cursor:wait}
+.agent-quota{margin:2px 0 0;font-size:12.5px;font-weight:700;color:#49621c}
+.agent-quota:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#8bb02c;margin-right:7px}
 input,select{
   border-color:#d6e2da;
   border-radius:10px;

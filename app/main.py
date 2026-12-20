@@ -359,6 +359,7 @@ def _relax_sqlite_card_balance_check(db: DatabaseConnection) -> None:
 def _init_db() -> None:
     timestamp_type = "TIMESTAMPTZ" if DATABASE_URL else "TEXT"
     trip_uuid_default = " DEFAULT gen_random_uuid()" if DATABASE_URL else ""
+    purchase_uuid_default = " DEFAULT gen_random_uuid()" if DATABASE_URL else ""
     with _connect() as db:
         _migrate_legacy_trip_table(db)
         db.executescript(
@@ -491,6 +492,26 @@ def _init_db() -> None:
             CREATE INDEX IF NOT EXISTS trips_open_bus_run_idx
                 ON trips(bus_id, bus_trip_id, status);
             CREATE INDEX IF NOT EXISTS trips_ended_at_idx ON trips(ended_at);
+            CREATE TABLE IF NOT EXISTS reload_agents (
+                agent_id TEXT PRIMARY KEY,
+                store_name TEXT NOT NULL,
+                location_name TEXT NOT NULL,
+                discount_rate NUMERIC(5, 4) NOT NULL DEFAULT 0.0200,
+                load_quota_cents BIGINT NOT NULL DEFAULT 0 CHECK (load_quota_cents >= 0),
+                is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+                created_at {timestamp_type} NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_float_purchases (
+                purchase_id UUID PRIMARY KEY{purchase_uuid_default},
+                reference_id TEXT NOT NULL UNIQUE,
+                agent_id TEXT NOT NULL REFERENCES reload_agents(agent_id),
+                face_value_cents BIGINT NOT NULL CHECK (face_value_cents > 0),
+                amount_paid_cents BIGINT NOT NULL CHECK (amount_paid_cents > 0),
+                discount_earned_cents BIGINT NOT NULL CHECK (discount_earned_cents >= 0),
+                created_at {timestamp_type} NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS agent_float_purchases_agent_idx
+                ON agent_float_purchases(agent_id, created_at DESC);
             """
         )
         if "google_sub" not in _table_columns(db, "rider_accounts"):
@@ -713,6 +734,26 @@ class TopupRequest(BaseModel):
 
 class CardBatchRequest(BaseModel):
     card_uids: list[str] = Field(min_length=1, max_length=100)
+
+
+class ReloadAgentCreate(BaseModel):
+    agent_id: str = Field(min_length=1, max_length=80)
+    store_name: str = Field(min_length=1, max_length=120)
+    location_name: str = Field(min_length=1, max_length=200)
+    discount_rate: Decimal = Field(default=Decimal("0.0200"), ge=0, le=1)
+
+
+class FloatPurchaseRequest(BaseModel):
+    reference_id: str = Field(min_length=4, max_length=80)
+    agent_id: str = Field(min_length=1, max_length=80)
+    face_value: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+
+
+class AgentTopUpRequest(BaseModel):
+    reference_id: str = Field(min_length=4, max_length=80)
+    agent_id: str = Field(min_length=1, max_length=80)
+    card_id: str = Field(min_length=1, max_length=40)
+    amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
 
 
 class VehicleCreate(BaseModel):
@@ -1394,7 +1435,7 @@ def list_my_activity(
         ).fetchone()["total"]
         rows = db.execute(
             "SELECT COALESCE(c.card_number, l.card_id) AS card_id, "
-            "l.amount_cents, l.kind, l.note, l.created_at "
+            "l.amount_cents, l.kind, l.note, l.idempotency_key AS reference_id, l.created_at "
             "FROM ledger_entries l JOIN cards c ON c.id = l.card_id "
             "WHERE c.user_id = ? ORDER BY l.created_at DESC, l.id DESC LIMIT ? OFFSET ?",
             (user["id"], limit, offset),
@@ -1406,6 +1447,7 @@ def list_my_activity(
                 "amount": _cents_to_money(row["amount_cents"]),
                 "kind": row["kind"],
                 "note": row["note"],
+                "reference_id": row["reference_id"],
                 "created_at": row["created_at"],
             }
             for row in rows
@@ -1541,6 +1583,178 @@ def topup_card(payload: TopupRequest) -> dict[str, object]:
         "card_number": card["card_number"],
         "balance": _cents_to_money(updated["balance_cents"]),
         "topup_amount": _cents_to_money(amount),
+    }
+
+
+def _agent_row(db: DatabaseConnection, agent_id: str) -> Any:
+    return db.execute("SELECT * FROM reload_agents WHERE agent_id = ?", (agent_id,)).fetchone()
+
+
+def _agent_payload(row: Any) -> dict[str, object]:
+    return {
+        "agent_id": row["agent_id"],
+        "store_name": row["store_name"],
+        "location_name": row["location_name"],
+        "discount_rate": f"{Decimal(str(row['discount_rate'])):.4f}",
+        "load_quota": _cents_to_money(row["load_quota_cents"]),
+        "is_active": bool(row["is_active"]),
+        "created_at": row["created_at"],
+    }
+
+
+@app.post("/agents", dependencies=[Operator], status_code=201)
+def create_reload_agent(payload: ReloadAgentCreate) -> dict[str, object]:
+    agent_id = payload.agent_id.strip()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if _agent_row(db, agent_id) is not None:
+            raise HTTPException(status_code=409, detail="Reload agent already exists")
+        db.execute(
+            "INSERT INTO reload_agents "
+            "(agent_id, store_name, location_name, discount_rate, load_quota_cents, is_active, created_at) "
+            "VALUES (?, ?, ?, ?, 0, 1, ?)",
+            (
+                agent_id,
+                payload.store_name.strip(),
+                payload.location_name.strip(),
+                payload.discount_rate if db.postgres else str(payload.discount_rate),
+                _db_timestamp(db, datetime.now(timezone.utc)),
+            ),
+        )
+        db.commit()
+        row = _agent_row(db, agent_id)
+    return {"status": "created", **_agent_payload(row)}
+
+
+@app.get("/agents", dependencies=[Operator])
+def list_reload_agents() -> list[dict[str, object]]:
+    with _connect() as db:
+        rows = db.execute("SELECT * FROM reload_agents ORDER BY store_name, agent_id").fetchall()
+    return [_agent_payload(row) for row in rows]
+
+
+@app.post("/agents/float", dependencies=[Operator])
+def add_agent_float(payload: FloatPurchaseRequest) -> dict[str, object]:
+    face_value_cents = _money_to_cents(payload.face_value)
+    if face_value_cents <= 0:
+        raise HTTPException(status_code=422, detail="Float face value must be greater than zero")
+    reference_id = payload.reference_id.strip()
+    agent_id = payload.agent_id.strip()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        agent = _agent_row(db, agent_id)
+        if agent is None or not agent["is_active"]:
+            raise HTTPException(status_code=404, detail="Reload agent not found or inactive")
+        discount_rate = Decimal(str(agent["discount_rate"]))
+        discount_cents = int(
+            (Decimal(face_value_cents) * discount_rate).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        )
+        amount_paid_cents = face_value_cents - discount_cents
+        inserted = db.execute(
+            "INSERT INTO agent_float_purchases "
+            "(purchase_id, reference_id, agent_id, face_value_cents, amount_paid_cents, discount_earned_cents, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (reference_id) DO NOTHING",
+            (
+                str(uuid.uuid4()),
+                reference_id,
+                agent_id,
+                face_value_cents,
+                amount_paid_cents,
+                discount_cents,
+                _db_timestamp(db, datetime.now(timezone.utc)),
+            ),
+        ).rowcount
+        if not inserted:
+            current = _agent_row(db, agent_id)
+            db.commit()
+            return {
+                "status": "already_recorded",
+                "reference_id": reference_id,
+                "agent_id": agent_id,
+                "load_quota": _cents_to_money(current["load_quota_cents"]),
+            }
+        db.execute(
+            "UPDATE reload_agents SET load_quota_cents = load_quota_cents + ? WHERE agent_id = ?",
+            (face_value_cents, agent_id),
+        )
+        new_quota = _agent_row(db, agent_id)["load_quota_cents"]
+        db.commit()
+    return {
+        "status": "float_added",
+        "reference_id": reference_id,
+        "agent_id": agent_id,
+        "face_value": _cents_to_money(face_value_cents),
+        "amount_paid": _cents_to_money(amount_paid_cents),
+        "store_profit": _cents_to_money(discount_cents),
+        "load_quota": _cents_to_money(new_quota),
+    }
+
+
+@app.post("/cards/topup", dependencies=[Operator])
+def agent_topup_card(payload: AgentTopUpRequest) -> dict[str, object]:
+    amount = _money_to_cents(payload.amount)
+    if amount <= 0:
+        raise HTTPException(status_code=422, detail="Load amount must be greater than zero")
+    reference_id = payload.reference_id.strip()
+    agent_id = payload.agent_id.strip()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        card = _find_card(db, payload.card_id, lock=True)
+        if card is None:
+            raise HTTPException(status_code=404, detail="Card not found")
+        note = f"Agent top-up by {agent_id}"
+        existing = db.execute(
+            "SELECT card_id, amount_cents, kind, note FROM ledger_entries WHERE idempotency_key = ?",
+            (reference_id,),
+        ).fetchone()
+        if existing is not None:
+            if (
+                existing["card_id"] != card["id"]
+                or existing["amount_cents"] != amount
+                or existing["kind"] != "load"
+                or existing["note"] != note
+            ):
+                raise HTTPException(status_code=409, detail="Reference ID was already used for a different load")
+            db.commit()
+            return {
+                "status": "already_credited",
+                "reference_id": reference_id,
+                "agent_id": agent_id,
+                "card_id": card["id"],
+                "card_number": card["card_number"],
+                "amount": _cents_to_money(amount),
+                "balance": _cents_to_money(card["balance_cents"]),
+            }
+        if card["status"] != "active":
+            raise HTTPException(status_code=404, detail="Card not found")
+        if card["balance_cents"] + amount > MAX_CARD_BALANCE_CENTAVOS:
+            raise HTTPException(status_code=422, detail="Card balance cannot exceed ₱5,000.00")
+        agent = _agent_row(db, agent_id)
+        if agent is None or not agent["is_active"]:
+            raise HTTPException(status_code=404, detail="Reload agent not found or inactive")
+        deducted = db.execute(
+            "UPDATE reload_agents SET load_quota_cents = load_quota_cents - ? "
+            "WHERE agent_id = ? AND is_active = 1 AND load_quota_cents >= ?",
+            (amount, agent_id, amount),
+        ).rowcount
+        if not deducted:
+            raise HTTPException(status_code=409, detail="Insufficient store load quota")
+        new_quota = _agent_row(db, agent_id)["load_quota_cents"]
+        inserted = _insert_ledger_entry(db, card["id"], amount, "load", reference_id, note)
+        if not inserted:
+            raise HTTPException(status_code=409, detail="Reference ID was used by another request")
+        db.execute("UPDATE cards SET balance_cents = balance_cents + ? WHERE id = ?", (amount, card["id"]))
+        db.commit()
+        updated = db.execute("SELECT balance_cents FROM cards WHERE id = ?", (card["id"],)).fetchone()
+    return {
+        "status": "credited",
+        "reference_id": reference_id,
+        "agent_id": agent_id,
+        "card_id": card["id"],
+        "card_number": card["card_number"],
+        "amount": _cents_to_money(amount),
+        "balance": _cents_to_money(updated["balance_cents"]),
+        "remaining_quota": _cents_to_money(new_quota),
     }
 
 

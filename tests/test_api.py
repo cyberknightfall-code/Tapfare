@@ -860,3 +860,113 @@ def test_postgres_adapter_translates_placeholders_and_transaction_start():
         ("SELECT id FROM cards WHERE id = %s", ("card-id",)),
         ("BEGIN", ()),
     ]
+
+
+def register_agent(client, agent_id="STORE-DAVAO-01", discount="0.0200"):
+    return client.post(
+        "/agents",
+        headers=HEADERS,
+        json={
+            "agent_id": agent_id,
+            "store_name": "Nena Sari-Sari",
+            "location_name": "Davao City, Barangay 76-A Bucana, Purok 1",
+            "discount_rate": discount,
+        },
+    )
+
+
+def buy_float(client, agent_id, face_value, reference=None):
+    return client.post(
+        "/agents/float",
+        headers=HEADERS,
+        json={
+            "reference_id": reference or f"FLOAT-{uuid.uuid4().hex[:8]}",
+            "agent_id": agent_id,
+            "face_value": face_value,
+        },
+    )
+
+
+def agent_load(client, agent_id, card_id, amount, reference=None):
+    return client.post(
+        "/cards/topup",
+        headers=HEADERS,
+        json={
+            "reference_id": reference or f"LOAD-{uuid.uuid4().hex[:8]}",
+            "agent_id": agent_id,
+            "card_id": card_id,
+            "amount": amount,
+        },
+    )
+
+
+def test_reload_agent_float_applies_wholesale_discount_and_is_idempotent(client):
+    assert register_agent(client).status_code == 201
+    assert register_agent(client).status_code == 409
+
+    first = buy_float(client, "STORE-DAVAO-01", "500.00", "FLOAT-0001").json()
+    assert first["status"] == "float_added"
+    assert first["face_value"] == "500.00"
+    assert first["amount_paid"] == "490.00"
+    assert first["store_profit"] == "10.00"
+    assert first["load_quota"] == "500.00"
+
+    replay = buy_float(client, "STORE-DAVAO-01", "500.00", "FLOAT-0001").json()
+    assert replay["status"] == "already_recorded"
+    assert replay["load_quota"] == "500.00"
+
+    assert buy_float(client, "STORE-MISSING", "100.00").status_code == 404
+
+    agents = client.get("/agents", headers=HEADERS).json()
+    assert [agent["agent_id"] for agent in agents] == ["STORE-DAVAO-01"]
+    assert agents[0]["load_quota"] == "500.00"
+    assert agents[0]["discount_rate"] == "0.0200"
+
+
+def test_agent_load_deducts_quota_atomically_and_credits_card(client):
+    card = issue_card(client).json()
+    register_agent(client)
+    buy_float(client, "STORE-DAVAO-01", "100.00")
+
+    first = agent_load(client, "STORE-DAVAO-01", card["card_number"], "50.00", "LOAD-0001").json()
+    assert first["status"] == "credited"
+    assert first["balance"] == "50.00"
+    assert first["remaining_quota"] == "50.00"
+
+    replay = agent_load(client, "STORE-DAVAO-01", card["card_number"], "50.00", "LOAD-0001").json()
+    assert replay["status"] == "already_credited"
+    assert replay["balance"] == "50.00"
+
+    overdraft = agent_load(client, "STORE-DAVAO-01", card["card_number"], "100.00")
+    assert overdraft.status_code == 409
+    assert client.get("/agents", headers=HEADERS).json()[0]["load_quota"] == "50.00"
+
+    with main._connect() as db:
+        card_row = db.execute("SELECT balance_cents FROM cards WHERE id = ?", (card["card_id"],)).fetchone()
+        loads = db.execute(
+            "SELECT amount_cents, kind, note FROM ledger_entries WHERE card_id = ?",
+            (card["card_id"],),
+        ).fetchall()
+    assert card_row["balance_cents"] == 5000
+    assert len(loads) == 1
+    assert loads[0]["amount_cents"] == 5000
+    assert loads[0]["kind"] == "load"
+    assert loads[0]["note"] == "Agent top-up by STORE-DAVAO-01"
+
+
+def test_agent_load_reference_appears_in_rider_activity(client):
+    card = issue_card(client).json()
+    assert register_account(client, "agent-rider@example.com").status_code == 201
+    client.post(
+        "/api/cards/claim",
+        json={"card_number": card["card_number"], "claim_code": card["claim_code"]},
+    )
+    register_agent(client)
+    buy_float(client, "STORE-DAVAO-01", "100.00")
+    agent_load(client, "STORE-DAVAO-01", card["card_number"], "50.00", "LOAD-RIDER1")
+
+    activity = client.get("/api/cards/activity").json()["entries"]
+    assert activity[0]["kind"] == "load"
+    assert activity[0]["reference_id"] == "LOAD-RIDER1"
+    assert activity[0]["amount"] == "50.00"
+
