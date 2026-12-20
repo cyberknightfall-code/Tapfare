@@ -766,14 +766,23 @@ async function restoreStaffAccess() {
   }
 }
 
-const ICON_PRINT = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V4h12v5"></path><path d="M6 18H4v-6h16v6h-2"></path><rect x="6" y="14" width="12" height="7" rx="1.4"></rect></svg>';
 const ICON_FREEZE = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9"></path></svg>';
 const ICON_REISSUE = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-1 4"></path><path d="M20 5v6h-6"></path></svg>';
+
+function sampleCardMarkup() {
+  return `<div class="rider-sample-card">
+    <div class="rider-card-visual rider-sample-visual">${cardFrontMarkup("SC-XXXX-XXXX")}</div>
+    <div class="rider-sample-copy">
+      <b>Sample TAP FARE card</b>
+      <small>Get your own card at the TAP FARE store or cashier booth. Then enter the <b>Card ID</b> printed on it and the separate <b>6-digit claim code</b> below to link it to your wallet.</small>
+    </div>
+  </div>`;
+}
 
 function renderRiderCards(cards) {
   const target = $("#rider-cards");
   if (!cards.length) {
-    target.innerHTML = '<p class="muted">You do not have a linked card yet. Use the link form below.</p>';
+    target.innerHTML = sampleCardMarkup();
     return;
   }
   target.innerHTML = cards.map((card) => {
@@ -785,12 +794,9 @@ function renderRiderCards(cards) {
     const activity = card.recent_activity.length
       ? `<ul>${card.recent_activity.map((entry) => `<li><span>${escapeHtml(entry.kind)} · ${escapeHtml(entry.note || "")}</span><b>${Number(entry.amount) > 0 ? "+" : ""}${money(entry.amount)}</b></li>`).join("")}</ul>`
       : '<p class="muted">No activity yet.</p>';
-    const printAction = card.status === "active"
-      ? `<button class="button secondary" type="button" data-card-action="print" data-card-id="${escapeHtml(card.card_id)}">${ICON_PRINT}Print card</button>`
-      : "";
     const cardActions = card.status === "replaced"
       ? ""
-      : `${printAction}<button class="button secondary" type="button" data-card-action="freeze" data-card-id="${escapeHtml(card.card_id)}">${ICON_FREEZE}${card.status === "frozen" ? "Unfreeze" : "Freeze"}</button><button class="button secondary" type="button" data-card-action="reissue" data-card-id="${escapeHtml(card.card_id)}">${ICON_REISSUE}Reissue</button>`;
+      : `<button class="button secondary" type="button" data-card-action="freeze" data-card-id="${escapeHtml(card.card_id)}">${ICON_FREEZE}${card.status === "frozen" ? "Unfreeze" : "Freeze"}</button><button class="button secondary" type="button" data-card-action="reissue" data-card-id="${escapeHtml(card.card_id)}">${ICON_REISSUE}Reissue</button>`;
     return `<article class="rider-card">${visual}<div class="rider-card-info"><div class="rider-card-title"><div><span class="card-label">TAP FARE CARD</span><h3>${numberMarkup}</h3></div><span class="pill">${escapeHtml(card.status)}</span></div><div class="card-balance"><span>Balance</span><strong>${money(card.balance)}</strong></div><div class="card-actions">${cardActions}</div><h4>Recent activity</h4>${activity}</div></article>`;
   }).join("");
 }
@@ -1154,10 +1160,6 @@ $("#rider-cards").addEventListener("click", async (event) => {
   if (!button) return;
   const action = button.dataset.cardAction;
   const cardId = button.dataset.cardId;
-  if (action === "print") {
-    printCard(button.closest(".rider-card"));
-    return;
-  }
   let body;
   if (action === "reissue") {
     const newUid = window.prompt("Enter the UID of the replacement DESFire card (the operator taps it on the reader). The old card will stop working.", "");

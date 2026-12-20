@@ -1164,6 +1164,22 @@ body.rider-mode .session-loading{
   display:flex;
   flex-direction:column;
 }
+.rider-sample-card{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:14px;
+  padding:22px 18px;
+  border:1px dashed #cfdcd4;
+  border-radius:18px;
+  background:linear-gradient(180deg,#f6faf7,#ffffff);
+  text-align:center;
+}
+.rider-sample-visual{width:min(248px,88%)}
+.rider-sample-copy{max-width:36ch;display:flex;flex-direction:column;gap:5px}
+.rider-sample-copy b{color:var(--green);font-size:14px}
+.rider-sample-copy small{color:var(--muted);font-size:12.5px;line-height:1.5}
+.rider-sample-copy small b{color:var(--green);font-size:inherit}
 .card-meta{
   margin:6px 0 0;
   font-size:12px;
