@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123c36">
   <title>TAP Fare</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=39">
+  <link rel="stylesheet" href="/static/styles.css?v=40">
 </head>
 <body>
   <header class="topbar">
@@ -333,7 +333,11 @@
       <section id="admin" class="admin-dashboard">
         <div class="admin-page-heading">
           <div><p class="eyebrow">OVERVIEW</p><h2>Operations dashboard</h2><p class="muted">A clear view of today’s fare activity and your routes.</p></div>
-          <button id="refresh-admin" class="button secondary" type="button">Refresh data</button>
+          <div class="admin-export-actions">
+            <button id="export-ledger" class="button secondary" type="button">Export Ledger CSV</button>
+            <button id="export-trips" class="button secondary" type="button">Export Trips CSV</button>
+            <button id="refresh-admin" class="button secondary" type="button">Refresh data</button>
+          </div>
         </div>
 
         <div class="admin-metrics">
@@ -367,6 +371,6 @@
     </section>
   </main>
   <footer>TAP Fare · Prototype for local testing. DESFire taps require the companion NFC reader.</footer>
-  <script src="/static/app.js?v=39"></script>
+  <script src="/static/app.js?v=40"></script>
 </body>
 </html>

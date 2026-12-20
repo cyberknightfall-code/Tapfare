@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import csv
 import hashlib
 import hmac
+import io
 import math
 import os
 import re
@@ -29,6 +31,11 @@ DB_PATH = Path(os.environ.get("DB_PATH", "data/fares.db"))
 DATABASE_URL = os.environ.get("DATABASE_URL")
 OPERATOR_API_KEY = os.environ.get("OPERATOR_API_KEY", "")
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+OPERATOR_NAME = os.environ.get("OPERATOR_NAME", "").strip() or "Bus Operator"
+OPERATOR_SUPPORT_CONTACT = os.environ.get("OPERATOR_SUPPORT_CONTACT", "").strip()
+APP_MODE = os.environ.get("APP_MODE", "sandbox").strip().lower()
+if APP_MODE not in {"sandbox", "live"}:
+    raise RuntimeError("APP_MODE must be 'sandbox' or 'live'")
 MAX_CARD_BALANCE_CENTAVOS = 500_000
 RIDER_SESSION_DAYS = 30
 
@@ -2424,6 +2431,135 @@ def admin_summary() -> dict[str, object]:
             for row in recent_rows[:20]
         ],
     }
+
+
+@app.get("/api/operator")
+def operator_branding() -> dict[str, str]:
+    """Public operator branding shown on cards, receipts, and claim slips."""
+    return {
+        "operator_name": OPERATOR_NAME,
+        "support_contact": OPERATOR_SUPPORT_CONTACT,
+        "app_mode": APP_MODE,
+    }
+
+
+def _parse_export_date(value: str | None) -> tuple[datetime, bool] | None:
+    if value is None or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid date '{value}'; use YYYY-MM-DD") from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc), len(text) == 10
+
+
+def _export_conditions(db: DatabaseConnection, column: str, date_from: str | None, date_to: str | None) -> tuple[str, list[Any]]:
+    conditions: list[str] = []
+    params: list[Any] = []
+    lower = _parse_export_date(date_from)
+    if lower is not None:
+        conditions.append(f"{column} >= ?")
+        params.append(_db_timestamp(db, lower[0]))
+    upper = _parse_export_date(date_to)
+    if upper is not None:
+        boundary, date_only = upper
+        if date_only:
+            conditions.append(f"{column} < ?")
+            params.append(_db_timestamp(db, boundary + timedelta(days=1)))
+        else:
+            conditions.append(f"{column} <= ?")
+            params.append(_db_timestamp(db, boundary))
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+    return where, params
+
+
+def _csv_response(filename: str, header: list[str], rows: list[list[Any]]) -> Response:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(header)
+    writer.writerows(rows)
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _timestamp_text(value: Any) -> str:
+    return value.isoformat() if isinstance(value, datetime) else str(value or "")
+
+
+def _amount_text(value: Any) -> str:
+    if value is None:
+        return ""
+    try:
+        return f"{Decimal(value):.2f}"
+    except (InvalidOperation, ValueError):
+        return str(value)
+
+
+@app.get("/reports/export/ledger.csv", dependencies=[Operator])
+def export_ledger_csv(
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+) -> Response:
+    with _connect() as db:
+        where, params = _export_conditions(db, "created_at", date_from, date_to)
+        rows = db.execute(
+            "SELECT id, idempotency_key, card_id, kind, amount_cents, note, created_at "
+            "FROM ledger_entries" + where + " ORDER BY created_at",
+            tuple(params),
+        ).fetchall()
+    return _csv_response(
+        "ledger.csv",
+        ["entry_id", "reference_id", "card_id", "entry_type", "amount_cents", "actor", "created_at"],
+        [
+            [
+                row["id"],
+                row["idempotency_key"],
+                row["card_id"],
+                row["kind"],
+                row["amount_cents"],
+                row["note"] or "",
+                _timestamp_text(row["created_at"]),
+            ]
+            for row in rows
+        ],
+    )
+
+
+@app.get("/reports/export/trips.csv", dependencies=[Operator])
+def export_trips_csv(
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+) -> Response:
+    with _connect() as db:
+        where, params = _export_conditions(db, "started_at", date_from, date_to)
+        rows = db.execute(
+            "SELECT card_id, bus_id, origin_location, dest_location, fare_amount, status, started_at, ended_at "
+            "FROM trips" + where + " ORDER BY started_at",
+            tuple(params),
+        ).fetchall()
+    return _csv_response(
+        "trips.csv",
+        ["card_id", "bus_id", "origin_location", "dest_location", "fare_amount", "status", "started_at", "ended_at"],
+        [
+            [
+                row["card_id"],
+                row["bus_id"],
+                row["origin_location"] or "",
+                row["dest_location"] or "",
+                _amount_text(row["fare_amount"]),
+                row["status"],
+                _timestamp_text(row["started_at"]),
+                _timestamp_text(row["ended_at"]),
+            ]
+            for row in rows
+        ],
+    )
 
 
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")

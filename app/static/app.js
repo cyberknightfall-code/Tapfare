@@ -69,6 +69,7 @@ let topupFingerprint = "";
 let topupIdempotencyKey = "";
 let inventoryOffset = 0;
 let agents = [];
+let operatorBranding = { operator_name: "Bus Operator", support_contact: "", app_mode: "sandbox" };
 const INVENTORY_PAGE_SIZE = 20;
 const RIDER_VIEWS = ["home", "card", "activity", "profile"];
 const RIDER_ACTIVITY_PAGE = 20;
@@ -243,6 +244,29 @@ function showNotice(target, message, type = "") {
   target.append(node);
 }
 
+const operatorName = () => operatorBranding.operator_name || "Bus Operator";
+const sandboxBadgeMarkup = () => (operatorBranding.app_mode === "sandbox" ? '<span class="operator-sandbox-badge">SANDBOX DEMO</span>' : "");
+
+// Receipt-style confirmation slip, branded with the operator as card/fund issuer.
+function showReceipt(target, title, rows) {
+  target.innerHTML = `<div class="receipt-slip"><div class="receipt-head"><b>${escapeHtml(title)}</b><span class="receipt-issuer">Issued by ${escapeHtml(operatorName())}${sandboxBadgeMarkup()}</span></div><dl class="receipt-rows">${rows.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl></div>`;
+}
+
+async function loadOperatorBranding() {
+  try {
+    const data = await request("/api/operator");
+    if (data && data.operator_name) operatorBranding = data;
+  } catch (error) {
+    console.warn("Operator branding unavailable", error);
+  }
+  const sample = document.querySelector("#rider-cards .rider-sample-card");
+  if (sample) {
+    const host = document.createElement("div");
+    host.innerHTML = sampleCardMarkup();
+    sample.replaceWith(host.firstElementChild);
+  }
+}
+
 async function request(url, options = {}, protectedRoute = false) {
   const headers = { ...(options.headers || {}) };
   if (options.body) headers["Content-Type"] = "application/json";
@@ -295,7 +319,7 @@ function cardFrontMarkup(cardNumber) {
 
 function cardBackMarkup(cardNumber, claimCode) {
   const claim = claimCode ? `<div class="tapcard-field"><span>CLAIM CODE:</span><b>${escapeHtml(formatClaimCode(claimCode))}</b></div>` : "";
-  return `<div class="tapcard-back"><span class="tapcard-backstripe" aria-hidden="true"></span><div class="tapcard-backbody"><p class="tapcard-backtitle">Tap on boarding and tap off when leaving the bus.<br>Link in the TAP FARE app using Card ID and Claim Code.</p><div class="tapcard-fields"><div class="tapcard-field"><span>CARD ID:</span><b>${escapeHtml(formatCardNumber(cardNumber))}</b></div><div class="tapcard-field"><span>CHIP:</span><b>${CARD_CHIP_LABEL}</b></div>${claim}</div><p class="tapcard-backfoot">Contactless NFC smartcard only · Account-based transit pass</p></div></div>`;
+  return `<div class="tapcard-back"><span class="tapcard-backstripe" aria-hidden="true"></span><div class="tapcard-backbody"><p class="tapcard-backtitle">Tap on boarding and tap off when leaving the bus.<br>Link in the TAP FARE app using Card ID and Claim Code.</p><div class="tapcard-issuer"><span>Issued by</span> <b>${escapeHtml(operatorName())}</b>${sandboxBadgeMarkup()}</div><div class="tapcard-fields"><div class="tapcard-field"><span>CARD ID:</span><b>${escapeHtml(formatCardNumber(cardNumber))}</b></div><div class="tapcard-field"><span>CHIP:</span><b>${CARD_CHIP_LABEL}</b></div>${claim}</div><p class="tapcard-backfoot">Contactless NFC smartcard only · Account-based transit pass</p></div></div>`;
 }
 
 function playTones(frequencies) {
@@ -489,7 +513,7 @@ function renderIssuedCard(card, target, includeClaimCode = false) {
 }
 
 function claimSlipMarkup(cardNumber, claimCode) {
-  return `<article class="batch-card claim-batch-slip"><span class="claim-batch-stripe" aria-hidden="true"></span><div class="claim-batch-body"><span class="claim-batch-tag">TAP FARE · CLAIM CODE</span><div class="claim-batch-id">CARD ID: <b>${escapeHtml(formatCardNumber(cardNumber))}</b></div><b class="claim-batch-code">${escapeHtml(formatClaimCode(claimCode))}</b><small>Give this code separately with the matching card.</small></div></article>`;
+  return `<article class="batch-card claim-batch-slip"><span class="claim-batch-stripe" aria-hidden="true"></span><div class="claim-batch-body"><span class="claim-batch-tag">TAP FARE · CLAIM CODE</span><div class="claim-batch-issuer">Issued by <b>${escapeHtml(operatorName())}</b>${sandboxBadgeMarkup()}</div><div class="claim-batch-id">CARD ID: <b>${escapeHtml(formatCardNumber(cardNumber))}</b></div><b class="claim-batch-code">${escapeHtml(formatClaimCode(claimCode))}</b><small>Give this code separately with the matching card.</small></div></article>`;
 }
 
 async function printClaimSlip(cardId, claimCode) {
@@ -1512,7 +1536,13 @@ $("#topup-form").addEventListener("submit", async (event) => {
   button.disabled = true;
   try {
     const card = await request("/api/cashier/topup", { method: "POST", body: JSON.stringify(payload) }, true);
-    showNotice($("#cashier-result"), `${formatCardNumber(card.card_number) || card.card_id} loaded. Current balance: ${money(card.balance)}.`);
+    showReceipt($("#cashier-result"), "Load confirmed", [
+      ["Card", formatCardNumber(card.card_number) || card.card_id],
+      ["Amount", money(payload.amount)],
+      ["New balance", money(card.balance)],
+      ["Payment", payload.payment_method],
+      ["Cashier", payload.cashier_name],
+    ]);
     formElement.reset();
     topupFingerprint = "";
     topupIdempotencyKey = "";
@@ -1632,6 +1662,39 @@ $("#refresh-admin").addEventListener("click", async () => {
   }
 });
 
+async function downloadCsv(path) {
+  const response = await fetch(path, { headers: auth() });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.detail || `Export failed (${response.status})`);
+  }
+  const blob = await response.blob();
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = path.split("/").pop();
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(link.href);
+}
+
+function wireExportButton(selector, path, label) {
+  $(selector).addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await downloadCsv(path);
+    } catch (error) {
+      showNotice($("#vehicle-earnings"), `${label} export failed: ${error.message}`, "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+wireExportButton("#export-ledger", "/reports/export/ledger.csv", "Ledger");
+wireExportButton("#export-trips", "/reports/export/trips.csv", "Trips");
+
 $("#vehicle-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const formElement = event.currentTarget;
@@ -1645,6 +1708,8 @@ $("#vehicle-form").addEventListener("submit", async (event) => {
     showNotice($("#vehicle-earnings"), error.message, "error");
   }
 });
+
+void loadOperatorBranding();
 
 if (staffPortal) {
   $(".hero").hidden = true;

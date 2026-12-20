@@ -2030,4 +2030,20 @@ body.agent-mode main{max-width:560px}
 .agent-console{display:grid;gap:16px}
 .agent-card-target{font-weight:800;letter-spacing:.5px}
 #agent-signout{margin-left:auto}
+.admin-export-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.operator-sandbox-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#f0e6c8;color:#8a6d1f;border:1px solid #e0cf9a;font-size:8px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;vertical-align:middle}
+.tapcard-issuer{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:2px;font-size:3cqw;color:#3c4b45}
+.tapcard-issuer b{font-weight:800;color:#123c36}
+.tapcard-issuer .operator-sandbox-badge{font-size:2.2cqw;padding:0 1.5cqw;margin-left:1.5cqw}
+.claim-batch-issuer{font-size:10px;color:#6b7e76}
+.claim-batch-issuer b{color:#123c36;font-weight:800}
+.claim-batch-issuer .operator-sandbox-badge{font-size:7.5px}
+.receipt-slip{margin-top:10px;border:1px solid #dce7e2;border-radius:12px;background:#fbfdfb;padding:14px 16px}
+.receipt-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;border-bottom:1px dashed #d3e0d8;padding-bottom:8px;margin-bottom:8px}
+.receipt-head b{font-size:14px;color:#123c36}
+.receipt-issuer{font-size:10px;color:#6b7e76}
+.receipt-rows{margin:0;display:grid;gap:5px}
+.receipt-rows>div{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:12.5px}
+.receipt-rows dt{color:#6b7e76;margin:0}
+.receipt-rows dd{margin:0;font-weight:700;color:#123c36;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 
