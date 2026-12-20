@@ -770,11 +770,17 @@ const ICON_FREEZE = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none"
 const ICON_REISSUE = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-1 4"></path><path d="M20 5v6h-6"></path></svg>';
 
 function sampleCardMarkup() {
+  const sampleId = "SC-2C5B-GDC4";
   return `<div class="rider-sample-card">
-    <div class="rider-card-visual rider-sample-visual">${cardFrontMarkup("SC-XXXX-XXXX")}</div>
+    <div class="rider-flip" role="button" tabindex="0" aria-pressed="false" aria-label="Sample TAP FARE card. Activate to see the back." data-flip-card>
+      <div class="rider-flip-inner">
+        <div class="rider-flip-face rider-flip-front">${cardFrontMarkup(sampleId)}</div>
+        <div class="rider-flip-face rider-flip-back">${cardBackMarkup(sampleId, "482910")}</div>
+      </div>
+    </div>
     <div class="rider-sample-copy">
       <b>Sample TAP FARE card</b>
-      <small>Get your own card at the TAP FARE store or cashier booth. Then enter the <b>Card ID</b> printed on it and the separate <b>6-digit claim code</b> below to link it to your wallet.</small>
+      <small>Get your own card at the TAP FARE store or cashier booth. Then enter the <b>Card ID</b> printed on it and the separate <b>6-digit claim code</b> below to link it to your wallet. Tap the sample card to see the back.</small>
     </div>
   </div>`;
 }
@@ -1156,6 +1162,12 @@ $("#rider-activity-more").addEventListener("click", () => {
 });
 
 $("#rider-cards").addEventListener("click", async (event) => {
+  const flipCard = event.target.closest("[data-flip-card]");
+  if (flipCard) {
+    flipCard.classList.toggle("is-flipped");
+    flipCard.setAttribute("aria-pressed", String(flipCard.classList.contains("is-flipped")));
+    return;
+  }
   const button = event.target.closest("button[data-card-action]");
   if (!button) return;
   const action = button.dataset.cardAction;
@@ -1179,6 +1191,15 @@ $("#rider-cards").addEventListener("click", async (event) => {
     button.disabled = false;
     showNotice($("#rider-account-status"), error.message, "error");
   }
+});
+
+$("#rider-cards").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const flipCard = event.target.closest("[data-flip-card]");
+  if (!flipCard) return;
+  event.preventDefault();
+  flipCard.classList.toggle("is-flipped");
+  flipCard.setAttribute("aria-pressed", String(flipCard.classList.contains("is-flipped")));
 });
 
 $("#cashier").addEventListener("click", async (event) => {

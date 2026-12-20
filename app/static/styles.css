@@ -1175,7 +1175,14 @@ body.rider-mode .session-loading{
   background:linear-gradient(180deg,#f6faf7,#ffffff);
   text-align:center;
 }
-.rider-sample-visual{width:min(248px,88%)}
+.rider-flip{width:min(248px,88%);perspective:1200px;cursor:pointer;border-radius:14px}
+.rider-flip:focus-visible{outline:2px solid #afd040;outline-offset:5px}
+.rider-flip-inner{position:relative;width:100%;transform-style:preserve-3d;transition:transform .6s cubic-bezier(.4,.2,.2,1)}
+.rider-flip-face{-webkit-backface-visibility:hidden;backface-visibility:hidden}
+.rider-flip-front{position:relative}
+.rider-flip-back{position:absolute;inset:0;transform:rotateY(180deg)}
+.rider-flip.is-flipped .rider-flip-inner{transform:rotateY(180deg)}
+@media (prefers-reduced-motion:reduce){.rider-flip-inner{transition:none}}
 .rider-sample-copy{max-width:36ch;display:flex;flex-direction:column;gap:5px}
 .rider-sample-copy b{color:var(--green);font-size:14px}
 .rider-sample-copy small{color:var(--muted);font-size:12.5px;line-height:1.5}
