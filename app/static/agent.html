@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#123c36">
+  <meta name="theme-color" content="#087653">
   <title>TAP Fare · Store Agent</title>
-  <link rel="stylesheet" href="/static/styles.css?v=40">
+  <link rel="stylesheet" href="/static/styles.css?v=42">
 </head>
 <body class="agent-mode">
   <header class="topbar">
@@ -52,8 +52,21 @@
         </div>
         <div id="agent-load-result" class="result" aria-live="polite"></div>
       </form>
+
+      <section class="form-card agent-activity-panel" aria-labelledby="agent-activity-title">
+        <div class="agent-activity-heading">
+          <div>
+            <p class="eyebrow">STORE RECORD</p>
+            <h3 id="agent-activity-title">Recent loads</h3>
+          </div>
+          <button id="agent-activity-refresh" class="button secondary" type="button">Refresh</button>
+        </div>
+        <div id="agent-activity-list" class="agent-activity-list" aria-live="polite">
+          <p class="muted">Loading recent loads…</p>
+        </div>
+      </section>
     </section>
   </main>
-  <script src="/static/agent.js?v=40"></script>
+  <script src="/static/agent.js?v=42"></script>
 </body>
 </html>

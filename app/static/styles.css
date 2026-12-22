@@ -2030,6 +2030,19 @@ body.agent-mode main{max-width:560px}
 .agent-console{display:grid;gap:16px}
 .agent-card-target{font-weight:800;letter-spacing:.5px}
 #agent-signout{margin-left:auto}
+.agent-activity-panel{min-width:0}
+.agent-activity-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.agent-activity-heading .eyebrow{margin:0 0 4px}
+.agent-activity-heading h3{margin:0}
+.agent-activity-heading .button{padding:8px 12px;font-size:12px}
+.agent-activity-list{display:grid;gap:0}
+.agent-activity-item{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;border-top:1px solid #e8eee9}
+.agent-activity-details{display:grid;gap:3px;min-width:0}
+.agent-activity-details strong{font-size:13px;color:#183f36;overflow-wrap:anywhere}
+.agent-activity-details span,.agent-activity-details time{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.agent-activity-amount{flex-shrink:0;color:#3d722d;font-size:14px;white-space:nowrap}
+.agent-activity-empty{margin:0;padding:12px 0;font-size:13px}
+@media(max-width:420px){.agent-activity-item{align-items:flex-start}.agent-activity-details span{max-width:220px}}
 .admin-export-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .operator-sandbox-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#f0e6c8;color:#8a6d1f;border:1px solid #e0cf9a;font-size:8px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;vertical-align:middle}
 .tapcard-issuer{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:2px;font-size:3cqw;color:#3c4b45}
@@ -2046,4 +2059,372 @@ body.agent-mode main{max-width:560px}
 .receipt-rows>div{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:12.5px}
 .receipt-rows dt{color:#6b7e76;margin:0}
 .receipt-rows dd{margin:0;font-weight:700;color:#123c36;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+
+/* TAP Fare wallet refresh: green wallet, clean service tiles, compact navigation */
+:root{
+  --green:#087653;
+  --lime:#bde88a;
+  --muted:#718078;
+  --line:#e2ebe5;
+  --lift-shadow:0 12px 30px rgba(20,64,47,.07);
+  --deep-shadow:0 20px 44px rgba(10,64,43,.16);
+  color:#172720;
+  background:#f3f7f4;
+}
+html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{
+  min-height:100vh;
+  color:#172720;
+  background:#f3f7f4;
+  background-attachment:initial;
+}
+body:before{display:none}
+.topbar{
+  height:66px;
+  background:rgba(255,255,255,.96);
+  border-bottom:1px solid #e7eee9;
+  box-shadow:0 4px 18px rgba(18,60,43,.045);
+  backdrop-filter:blur(16px);
+}
+.brand{color:#07583f;text-shadow:none}
+.brand span{color:#099b68}
+.topbar nav a{color:#52645a}
+.topbar nav a:hover{color:#078458}
+.network{padding:7px 10px;border-radius:999px;background:#eef8f2;color:#42715b}
+.network:before{background:#20a56e}
+main{max-width:1140px;padding-top:26px}
+.hero{box-shadow:0 15px 30px rgba(8,74,51,.11)}
+.wallet-hero{
+  min-height:226px;
+  padding:30px 34px;
+  border:0;
+  border-radius:22px;
+  background:
+    radial-gradient(circle at 86% 10%,rgba(194,238,145,.18),transparent 28%),
+    linear-gradient(120deg,#075c42 0%,#07865e 64%,#10a36e 100%);
+  box-shadow:0 17px 36px rgba(8,102,69,.16);
+}
+.wallet-hero h1{max-width:520px;font-size:clamp(32px,4vw,44px);letter-spacing:-1.6px}
+.wallet-hero-copy>p:not(.eyebrow){color:#e0f4e9}
+.wallet-shell,.panel{
+  border:1px solid #e5ece7;
+  background:#fff;
+  box-shadow:0 10px 28px rgba(20,64,47,.055);
+}
+.wallet-shell{border-radius:22px}
+.panel{border-radius:18px}
+.section-title h2,.form-card h3,.dashboard-card-heading h3,.vehicle-form h3{color:#163a2c}
+.eyebrow{color:#078458}
+.form-card{
+  border:1px solid #e5ece7;
+  border-radius:16px;
+  background:#fff;
+  box-shadow:0 5px 17px rgba(17,61,43,.045);
+  transition:border-color .18s ease,box-shadow .18s ease;
+}
+.form-card:before{display:none}
+.form-card:hover{border-color:#cbded2;box-shadow:0 8px 20px rgba(17,61,43,.065)}
+input,select,textarea{
+  min-height:44px;
+  border:1px solid #dce7df;
+  border-radius:11px;
+  background:#fbfdfb;
+  color:#24392e;
+  box-shadow:none;
+}
+input:focus,select:focus,textarea:focus{
+  outline:0;
+  border-color:#43ad7b;
+  box-shadow:0 0 0 3px rgba(26,159,103,.13);
+  background:#fff;
+}
+.button,.button.secondary,.button.light{
+  min-height:42px;
+  border-radius:11px;
+  box-shadow:none;
+  font-weight:750;
+  transition:background-color .16s ease,color .16s ease,transform .16s ease,box-shadow .16s ease;
+}
+.button{background:#087653;color:#fff;border-color:#087653}
+.button:hover{background:#066343;filter:none;box-shadow:0 5px 12px rgba(8,118,83,.17)}
+.button:active{transform:translateY(1px);box-shadow:none}
+.button.secondary{background:#edf7f0;border:1px solid #d9ebe0;color:#087653}
+.button.secondary:hover{background:#e1f2e7;box-shadow:none}
+.button.light{background:#c9ed9c;border:1px solid #c9ed9c;color:#19482f}
+.button.light:hover{background:#b8e47f}
+.button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid rgba(8,118,83,.25);outline-offset:3px}
+.button:disabled{box-shadow:none;filter:none}
+.notice,.scan-result{border-radius:12px}
+.notice{background:#edf7f0;color:#25563e}
+.notice.error{background:#fff0ee;color:#923b32}
+.notice.success{background:#e9f8ed;color:#17633c}
+.table-wrap{border:1px solid #e5ece7;border-radius:14px;background:#fff;box-shadow:none}
+th{background:#f5f9f6;color:#728078}
+td{color:#35483c}
+.pill{background:#eaf6ed;color:#287348}
+.pass-card,.rider-card,.stat,.dashboard-card,.admin-metric{
+  border-color:#e5ece7;
+  border-radius:16px;
+  background:#fff;
+  box-shadow:0 5px 18px rgba(17,61,43,.045);
+}
+.pass-card{background:#fbfdfb}
+.card-uid,.card-secret code{color:#087653}
+.card-secret-label,.card-label,.form-kicker{color:#078458}
+.card-balance strong{color:#087653}
+.rider-card .card-state{background:#f3f8f4;border-color:#e5ece7}
+.claim-card-disclosure{border-color:#e3ece5;border-radius:15px;background:#fbfdfb;box-shadow:none}
+.claim-card-disclosure>summary:hover{background:#f0f8f2}
+.summary-plus{background:#e8f5eb;color:#087653}
+.rider-text-link{color:#078458}
+.secure-badge{background:#eff8f1;border-color:#dcece0;color:#3d7155;box-shadow:none}
+.loading-spinner{border-color:#cfe2d4;border-top-color:#078458}
+
+/* Rider wallet */
+body.rider-mode{background:#f2f6f3;color:#172720}
+body.rider-mode main{max-width:760px;padding:24px 18px 52px}
+body.rider-mode .wallet-hero{
+  min-height:222px;
+  margin:0;
+  padding:25px 30px 72px;
+  align-items:flex-start;
+  justify-content:center;
+  gap:24px;
+  border-radius:22px;
+  background:
+    radial-gradient(circle at 90% 10%,rgba(197,238,151,.2),transparent 30%),
+    linear-gradient(125deg,#075f43,#0a9564 72%,#10a773);
+  text-align:left;
+}
+body.rider-mode .wallet-hero-copy{max-width:480px;background:transparent;color:#fff;text-align:left}
+body.rider-mode .wallet-hero h1{font-size:clamp(30px,5vw,40px);line-height:1.08;letter-spacing:-1.3px}
+body.rider-mode .wallet-hero-copy>p:not(.eyebrow){color:#e2f4e8;font-size:13px}
+.rider-brand{color:#fff}
+.rider-brand b{color:#cdf19f}
+.rider-brand-icon{background:#d1f0a8;color:#145538}
+body.rider-mode .wallet-shell{
+  max-width:700px;
+  margin:-42px auto 24px;
+  border-radius:22px;
+  box-shadow:0 15px 38px rgba(20,64,47,.12);
+}
+.rider-wallet-header{
+  padding:20px 24px 24px;
+  background:#fff;
+  color:#172720;
+}
+.account-topbar{padding:0 0 18px}
+.account-brand{color:#07583f}
+.account-brand .rider-brand-icon{background:#e2f5e7;color:#087653}
+.account-sign-out{border-color:#dce9df;background:#f3f8f4;color:#087653}
+.account-sign-out:hover{background:#e8f4eb}
+.rider-icon-button{border:1px solid #e1ebe4;background:#f7faf7;color:#42634f}
+.rider-icon-button:hover{background:#edf7f0}
+.rider-icon-button:focus-visible{outline-color:#78bd91}
+.rider-notifications-dot{background:#94d45c;box-shadow:0 0 0 2px #fff}
+.wallet-overview{
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:12px;
+  padding:18px;
+  border:0;
+  border-radius:18px;
+  background:linear-gradient(125deg,#087653,#099869 76%,#11a775);
+  box-shadow:0 12px 24px rgba(8,118,83,.18);
+}
+.wallet-balance-copy{gap:6px}
+.wallet-balance-header>span{color:#e1f2e6;font-weight:650}
+.wallet-balance-copy>strong{font-size:clamp(32px,6vw,40px);letter-spacing:-1.2px}
+.wallet-balance-copy>small{color:#d4ebdc}
+.balance-link{background:#e2f5d2;color:#175b3a;box-shadow:none}
+.balance-link:hover{background:#d1edbd}
+.wallet-shortcuts{margin-top:9px;gap:8px}
+.wallet-shortcuts a{
+  min-height:72px;
+  padding:8px 5px;
+  border:0;
+  border-radius:12px;
+  background:rgba(255,255,255,.09);
+  color:#fff;
+}
+.wallet-shortcuts a:hover,.wallet-shortcuts a.is-active{background:rgba(255,255,255,.17);border-color:transparent}
+.wallet-shortcuts a>b{font-size:11.5px;font-weight:700}
+.shortcut-icon{width:35px;height:35px;border-radius:50%;background:#e3f5d9;color:#087653}
+.wallet-shortcuts a.is-active .shortcut-icon{background:#c9ee9f;color:#07583f}
+.rider-wallet-sheet{margin:14px 0 0;padding:18px 24px 22px;border:1px solid #e8eee9;border-radius:18px;background:#fff}
+.rider-account-strip{padding-bottom:14px;border-bottom:1px solid #edf1ee}
+.rider-account-strip-copy b{color:#19392a}
+.rider-account-strip-copy small{color:#78857d}
+.rider-profile-card,.rider-profile-stats>div{border-color:#e5ece7;background:#f9fcf9}
+.rider-profile-avatar{background:#e2f4e6;color:#087653}
+.rider-profile-identity b,.rider-profile-stats strong{color:#164d34}
+.rider-activity{border-radius:14px}
+.rider-activity-item,.rider-activity-row{border-color:#edf1ee}
+.rider-bottom-nav{
+  gap:5px;
+  margin:18px auto 0;
+  padding:6px;
+  border:1px solid #e5ece7;
+  border-radius:15px;
+  background:#fff;
+  box-shadow:0 6px 18px rgba(20,64,47,.06);
+}
+.rider-bottom-nav a{min-width:76px;color:#7b8980}
+.rider-bottom-nav a[aria-current="page"]{background:#eaf6ed;color:#087653}
+.rider-bottom-nav a:hover{background:#f0f8f2}
+.rider-bottom-nav a>small{font-weight:700}
+.auth-tabs{background:#f0f5f1}
+.auth-tabs button{color:#627269}
+.auth-tabs button[aria-selected="true"]{background:#087653;color:#fff;box-shadow:0 3px 8px rgba(8,118,83,.18)}
+.auth-panels .form-card{background:transparent;box-shadow:none}
+.auth-panels .rider-submit{background:#087653;color:#fff}
+.auth-panels .rider-submit:hover{background:#066343}
+.rider-field>label{color:#34463b}
+.auth-panels input{background:#fbfdfb}
+.rider-forgot-panel{border-color:#e5ece7;background:#f8fbf8}
+.rider-forgot-panel h3{color:#173b2c}
+
+/* Staff operations */
+body.staff-mode{background:#f3f7f4}
+body.staff-mode main{max-width:1440px;padding:22px 24px 48px}
+.staff-portal-layout{grid-template-columns:232px minmax(0,1fr);gap:20px}
+.staff-sidebar{
+  top:82px;
+  min-height:calc(100vh - 100px);
+  border:1px solid #dfeae2;
+  border-radius:18px;
+  background:#fff;
+  color:#234033;
+  box-shadow:0 8px 24px rgba(20,64,47,.06);
+}
+.staff-brand{color:#07583f}
+.staff-brand>span{color:#0a9b68}
+.staff-brand>small{color:#829087}
+.staff-nav-label{color:#89968d}
+.staff-subnav button{color:#5f7065;border-radius:10px}
+.staff-subnav button>span{color:#7d9687}
+.staff-subnav button:hover{background:#f1f8f3;color:#087653}
+.staff-subnav button.active{background:#e8f5eb;color:#087653}
+.staff-subnav button.active>span{color:#087653}
+.staff-subnav button:focus-visible,.staff-sidebar-account button:focus-visible{outline-color:#63ae81}
+.staff-sidebar-account{border-color:#e5ece7}
+.staff-avatar{background:#e2f4e6;color:#087653}
+.staff-account-copy b{color:#294536}
+.staff-account-copy small{color:#829087}
+.staff-sidebar-account button{border-color:#dce9df;color:#447056}
+.staff-sidebar-account button:hover{background:#eef7f0}
+.staff-workspace-topbar,.admin-metric,.dashboard-card{
+  border-color:#e4ece6;
+  border-radius:15px;
+  box-shadow:0 5px 18px rgba(17,61,43,.045);
+}
+.staff-workspace-topbar b,.admin-page-heading h2{color:#163a2c}
+.staff-workspace-topbar>div>span,.admin-page-heading .muted{color:#78857d}
+.staff-session-badge{color:#5d7566}
+.staff-session-badge i{background:#21a36d;box-shadow:0 0 0 3px #e7f6ec}
+.admin-metric{min-height:124px}
+.admin-metric>div>span,.dashboard-card-heading p,.vehicle-form>div>p{color:#77857c}
+.admin-metric strong{color:#135336}
+.metric-icon,.metric-icon.blue,.metric-icon.violet{background:#e9f6ed;color:#128258}
+.metric-icon.amber{background:#fff6e7;color:#aa7a25}
+.date-badge{background:#edf7f0;color:#47745a}
+.route-performance-row{color:#3a5142}
+.recent-trips-card th,.admin-secondary-data th{background:#f3f8f4;color:#728078}
+.recent-trips-card td,.admin-secondary-data td{color:#42584a}
+.vehicle-form input{border-radius:10px}
+
+/* Driver and store agent */
+body.agent-mode{background:#f2f6f3}
+body.agent-mode .topbar{padding-inline:max(16px,calc((100% - 1040px)/2))}
+body.agent-mode main{max-width:600px;padding-top:28px}
+body.agent-mode #agent-login,.agent-console>.form-card{border-radius:18px}
+.agent-store{color:#07583f}
+.agent-quota-lg{color:#27734c}
+.agent-quota-lg:before{background:#24a36e;box-shadow:0 0 0 3px #e4f5e9}
+.agent-card-target{padding:8px 12px;border-radius:999px;background:#e7f5eb;color:#087653}
+.agent-activity-amount{color:#087653}
+.agent-activity-item{border-color:#eaf0eb}
+.driver-setup{border-color:#e3ece6;border-radius:16px;box-shadow:0 5px 18px rgba(17,61,43,.045)}
+.driver-app{
+  border:1px solid #dfeae2;
+  background:linear-gradient(155deg,#eaf6ed,#dff0e4 75%,#eaf6ed);
+  box-shadow:0 16px 36px rgba(17,77,50,.12);
+}
+.driver-status,.driver-sheet{border:1px solid #e5ece7;box-shadow:0 5px 16px rgba(17,61,43,.06)}
+.driver-status-label{color:#078458}
+.driver-status-main b,.driver-tap-copy b{color:#183b2b}
+.driver-chip{background:#eff7f1;color:#4a6754}
+.driver-chip:before{background:#b6cbbd}
+#gps-status.is-locked:before{background:#20a36d;box-shadow:0 0 0 3px #e3f5e9}
+#queue-count.has-pending:before{background:#d39832;box-shadow:0 0 0 3px #fff3d9}
+.driver-viewport{background:radial-gradient(circle at 50% 30%,#e6f5ea,#cce8d5 72%);border:1px solid #d4e8d9}
+.driver-reader-panel{color:#175337}
+.driver-reader-icon{color:#078458;filter:drop-shadow(0 0 10px rgba(8,118,83,.16))}
+.driver-reader-panel small{color:#62796a}
+.driver-tap{background:#f3f8f4}
+.driver-tap-icon{background:#e4f2e8;color:#53715d}
+.driver-tap-copy small{color:#6d7e72}
+.driver-end-trip{background:#b33e35;border-color:#b33e35;color:#fff}
+.driver-end-trip:hover{background:#983128}
+.scan-result.tap-on{background:#e0f7e8;color:#17633c}
+.scan-result.tap-off{background:#e4efff;color:#275a91}
+.scan-result.tap-invalid{background:#fff0ee;color:#923b32}
+
+@media(max-width:760px){
+  body.rider-mode main{max-width:none;padding:0 0 calc(88px + env(safe-area-inset-bottom))}
+  body.rider-mode .wallet-hero{
+    min-height:205px;
+    padding:calc(24px + env(safe-area-inset-top)) 22px 56px;
+    gap:22px;
+    border-radius:0 0 24px 24px;
+  }
+  body.rider-mode .wallet-shell{width:calc(100% - 28px);max-width:480px;margin:-36px auto 20px;border-radius:21px}
+  .rider-wallet-header{padding:17px 16px 18px}
+  .wallet-overview{padding:17px;border-radius:16px}
+  .wallet-shortcuts{gap:5px}
+  .wallet-shortcuts a{min-height:68px;padding:6px 3px}
+  .shortcut-icon{width:32px;height:32px}
+  .rider-wallet-sheet{margin:10px 0 0;padding:16px 16px 20px;border-radius:15px}
+  .rider-bottom-nav{
+    position:fixed;
+    z-index:10;
+    right:12px;
+    bottom:calc(10px + env(safe-area-inset-bottom));
+    left:12px;
+    width:min(440px,calc(100% - 24px));
+    min-height:64px;
+    margin:0 auto;
+    padding:6px 8px;
+    justify-content:space-around;
+    border:1px solid #e1eae3;
+    border-radius:18px;
+    background:rgba(255,255,255,.97);
+    box-shadow:0 8px 25px rgba(15,54,34,.14);
+    backdrop-filter:blur(14px);
+  }
+  .rider-bottom-nav a{min-width:54px;padding:7px 9px}
+  .rider-bottom-nav a[aria-current="page"]{background:#eaf6ed;color:#087653}
+  .rider-bottom-nav a>small{font-size:10px}
+  body.staff-mode main{padding:16px 14px 36px}
+  .staff-portal-layout{grid-template-columns:minmax(0,1fr);gap:14px}
+  .staff-sidebar{min-height:auto;border-radius:16px}
+  .staff-subnav{border-color:#e6eee8}
+  .staff-subnav button{border-radius:10px}
+  body.agent-mode main{padding:20px 14px 38px}
+}
+@media(max-width:520px){
+  body.rider-mode .wallet-hero{min-height:198px;padding-inline:20px}
+  body.rider-mode .wallet-hero h1{font-size:30px}
+  body.rider-mode .wallet-shell{width:calc(100% - 22px)}
+  .rider-wallet-header{padding:15px 13px 16px}
+  .wallet-overview{padding:15px}
+  .wallet-shortcuts a>b{font-size:10.5px}
+  .rider-wallet-sheet{padding-inline:13px}
+  .rider-card{padding:15px 13px;border-radius:14px}
+  .rider-bottom-nav{right:8px;left:8px;width:calc(100% - 16px)}
+  .admin-page-heading{flex-wrap:wrap}
+  .admin-export-actions{justify-content:flex-start}
+  .admin-export-actions .button{flex:1 1 auto}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 

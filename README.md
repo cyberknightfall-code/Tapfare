@@ -55,6 +55,7 @@ For an existing Supabase database, apply [`supabase/migrations/20261220000000_ta
 - Staff can search and filter card inventory by card ID, view stock/claimed/frozen/replaced states, print active cards, and reset claim codes for unclaimed stock.
 - Account-owned balance and ledger history, card freezing, and atomic reissue with balance transfer.
 - Cashier top-ups capped at ₱5,000 per card, with idempotency keys and append-only ledger entries.
+- Operator-managed partner stores with PIN sign-in, discounted float purchases, quota-limited card loads, and store-scoped recent load history.
 - Vehicle/route and flat-fare setup.
 - Driver roster download, GPS tap-on/tap-off reader intake, 10-second per-card repeat lock, local offline queue, and automatic batch sync.
 - Haversine-based fare calculation, server-side DESFire token verification, negative-balance support to the configured threshold, and event-ID idempotency.

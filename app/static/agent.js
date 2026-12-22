@@ -42,6 +42,55 @@ function renderStore() {
   $("#agent-quota-label").textContent = `Store quota: ${money(store.load_quota)}`;
 }
 
+function formatActivityTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Time unavailable" : date.toLocaleString();
+}
+
+function renderActivity(items) {
+  const target = $("#agent-activity-list");
+  target.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted agent-activity-empty";
+    empty.textContent = "Your completed card loads will appear here.";
+    target.append(empty);
+    return;
+  }
+  items.forEach((item) => {
+    const row = document.createElement("article");
+    row.className = "agent-activity-item";
+    const details = document.createElement("div");
+    details.className = "agent-activity-details";
+    const card = document.createElement("strong");
+    card.textContent = item.card_number || "Card load";
+    const reference = document.createElement("span");
+    reference.textContent = `Ref ${item.reference_id}`;
+    const date = document.createElement("time");
+    date.dateTime = item.created_at || "";
+    date.textContent = formatActivityTime(item.created_at);
+    details.append(card, reference, date);
+    const amount = document.createElement("b");
+    amount.className = "agent-activity-amount";
+    amount.textContent = `+${money(item.amount)}`;
+    row.append(details, amount);
+    target.append(row);
+  });
+}
+
+async function refreshActivity() {
+  const target = $("#agent-activity-list");
+  target.textContent = "Loading recent loads…";
+  try {
+    renderActivity(await api("/agents/me/activity?limit=30", {}, true));
+  } catch (error) {
+    const message = document.createElement("p");
+    message.className = "muted agent-activity-empty";
+    message.textContent = `Could not load recent activity: ${error.message}`;
+    target.replaceChildren(message);
+  }
+}
+
 function showLogin() {
   $("#agent-login").hidden = false;
   $("#agent-console").hidden = true;
@@ -53,6 +102,7 @@ function showConsole() {
   $("#agent-console").hidden = false;
   $("#agent-signout").hidden = false;
   renderStore();
+  void refreshActivity();
 }
 
 async function refreshStore() {
@@ -80,6 +130,7 @@ async function submitLoad(amount, button) {
     store.load_quota = data.remaining_quota;
     renderStore();
     showNotice(result, `+${money(data.amount)} · New balance ${money(data.balance)} · Ref ${data.reference_id}`);
+    void refreshActivity();
   } catch (error) {
     showNotice(result, error.message, "error");
   } finally {
@@ -122,6 +173,8 @@ $("#agent-load-form").addEventListener("click", (event) => {
   const preset = event.target.closest("button.preset-load");
   if (preset) void submitLoad(preset.dataset.amount, preset);
 });
+
+$("#agent-activity-refresh").addEventListener("click", () => void refreshActivity());
 
 $("#agent-signout").addEventListener("click", async () => {
   try {

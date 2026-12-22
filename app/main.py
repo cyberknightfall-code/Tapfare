@@ -1753,6 +1753,35 @@ def agent_me(agent_id: str = Agent) -> dict[str, object]:
     }
 
 
+@app.get("/agents/me/activity")
+def agent_activity(
+    limit: int = Query(default=30, ge=1, le=100),
+    agent_id: str = Agent,
+) -> list[dict[str, object]]:
+    note = f"Agent top-up by {agent_id}"
+    with _connect() as db:
+        rows = db.execute(
+            "SELECT c.card_number, l.amount_cents, l.idempotency_key, l.created_at "
+            "FROM ledger_entries l JOIN cards c ON c.id = l.card_id "
+            "WHERE l.kind = 'load' AND l.note = ? "
+            "ORDER BY l.created_at DESC LIMIT ?",
+            (note, limit),
+        ).fetchall()
+    return [
+        {
+            "card_number": row["card_number"] or "",
+            "amount": _cents_to_money(row["amount_cents"]),
+            "reference_id": row["idempotency_key"],
+            "created_at": (
+                row["created_at"].isoformat()
+                if isinstance(row["created_at"], datetime)
+                else row["created_at"]
+            ),
+        }
+        for row in rows
+    ]
+
+
 @app.get("/agents", dependencies=[Operator])
 def list_reload_agents() -> list[dict[str, object]]:
     with _connect() as db:
@@ -1841,6 +1870,7 @@ def agent_topup_card(payload: ScopedTopUpRequest, agent_id: str = Agent) -> dict
                 or existing["note"] != note
             ):
                 raise HTTPException(status_code=409, detail="Reference ID was already used for a different load")
+            current_agent = _agent_row(db, agent_id)
             db.commit()
             return {
                 "status": "already_credited",
@@ -1850,6 +1880,7 @@ def agent_topup_card(payload: ScopedTopUpRequest, agent_id: str = Agent) -> dict
                 "card_number": card["card_number"],
                 "amount": _cents_to_money(amount),
                 "balance": _cents_to_money(card["balance_cents"]),
+                "remaining_quota": _cents_to_money(current_agent["load_quota_cents"]),
             }
         if card["status"] != "active":
             raise HTTPException(status_code=404, detail="Card not found")
