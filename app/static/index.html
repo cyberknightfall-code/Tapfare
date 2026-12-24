@@ -7,7 +7,8 @@
   <title>TAP Fare</title>
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=47">
+  <link rel="stylesheet" href="/static/styles.css?v=48">
+  <link rel="stylesheet" href="/static/wallet-design.css?v=48">
 </head>
 <body>
   <header class="topbar">
@@ -25,9 +26,15 @@
         <span class="rider-brand-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="4" y="3" width="16" height="15" rx="3"></rect><path d="M4 11h16M8 18v2M16 18v2"></path><circle cx="8.5" cy="14.5" r="1"></circle><circle cx="15.5" cy="14.5" r="1"></circle></svg></span>
         <span>TAP <b>FARE</b></span>
       </a>
+      <div class="hero-pass-art" aria-hidden="true">
+        <div class="hero-orbit hero-orbit-one"></div><div class="hero-orbit hero-orbit-two"></div>
+        <div class="hero-pass-back"></div>
+        <div class="hero-pass-front"><span class="pass-art-brand">TAP <b>FARE</b></span><span class="pass-art-route"></span><span class="pass-art-caption">TRANSIT PASS</span></div>
+      </div>
       <div class="wallet-hero-copy">
-        <h1>Ride smarter<br>across the route</h1>
-        <p>Your everyday transit wallet</p>
+        <p class="hero-kicker">YOUR TRANSIT WALLET</p>
+        <h1>Your ride, in<br>one wallet.</h1>
+        <p>Manage your fare cards, balance and trip activity in one place.</p>
       </div>
     </section>
 
@@ -135,34 +142,31 @@
       <section id="rider-account" hidden>
         <div class="rider-wallet-header">
           <div class="account-topbar">
-            <a class="rider-brand account-brand" href="#rider-portal" aria-label="TAP Fare home"><span class="rider-brand-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="4" y="3" width="16" height="15" rx="3"></rect><path d="M4 11h16M8 18v2M16 18v2"></path><circle cx="8.5" cy="14.5" r="1"></circle><circle cx="15.5" cy="14.5" r="1"></circle></svg></span><span>TAP <b>FARE</b></span></a>
+            <div class="rider-heading"><p class="eyebrow">TAP FARE · RIDER WALLET</p><h1 id="rider-account-name"></h1><p>Here’s your transit overview</p></div>
             <button id="rider-notifications" class="rider-icon-button" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="rider-notifications-panel"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8.5a6 6 0 1 0-12 0c0 6-2.5 7.5-2.5 7.5h17S18 14.5 18 8.5"></path><path d="M10.3 19.5a2 2 0 0 0 3.4 0"></path></svg><span id="rider-notifications-dot" class="rider-notifications-dot" hidden></span></button>
           </div>
           <section class="wallet-overview" aria-label="Wallet overview">
             <div class="wallet-balance-copy">
-              <div class="wallet-balance-header"><span>Available Balance</span><a class="balance-link" href="#" data-rider-view-link="card" data-open-claim><span aria-hidden="true">＋</span> Link card</a></div>
+              <div class="wallet-balance-header"><span>Available balance</span></div>
               <strong id="rider-total-balance">₱0.00</strong>
               <small id="rider-card-count">Across 0 active cards</small>
+              <a class="balance-link" href="#" data-rider-view-link="card" data-open-claim><span aria-hidden="true">＋</span> Link a card</a>
             </div>
-            <div class="wallet-shortcuts" aria-label="Wallet shortcuts">
+            <div class="wallet-pass-art" aria-hidden="true"><div class="wallet-pass-inner"><span>TAP <b>FARE</b></span><i></i><small>TRANSIT PASS</small></div></div>
+          </section>
+          <div class="wallet-actions-heading"><h2>Quick actions</h2></div>
+          <nav class="wallet-shortcuts" aria-label="Wallet shortcuts">
               <a href="#" data-rider-view-link="card" data-open-claim><span class="shortcut-icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M3 10h18"></path><path d="M7 15h4"></path></svg></span><b>Link card</b></a>
               <a href="#" data-rider-view-link="card"><span class="shortcut-icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M3 10h18"></path><path d="M7 14.5h.01M10.5 14.5h.01M14 14.5h.01M17.5 14.5h.01"></path></svg></span><b>My Card</b></a>
               <a href="#" data-rider-view-link="activity"><span class="shortcut-icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3.2 1.9"></path></svg></span><b>Activity</b></a>
-            </div>
-          </section>
+          </nav>
           <div id="rider-notifications-panel" class="rider-notifications-panel" role="region" aria-label="Notifications" hidden></div>
         </div>
         <div class="rider-wallet-sheet">
           <div id="rider-account-status" class="result" role="status" aria-live="polite"></div>
 
           <section class="rider-view" data-rider-view="home">
-            <div class="rider-account-strip">
-              <div class="rider-account-strip-copy">
-                <b id="rider-account-name"></b>
-                <small id="rider-account-email"></small>
-              </div>
-              <a class="account-sign-out is-link" href="#" data-rider-view-link="profile">View profile</a>
-            </div>
+            <span id="rider-account-email" hidden></span>
             <div id="rider-home-empty" class="rider-empty-cta" hidden>
               <div>
                 <b>Get your TAP FARE card</b>
@@ -170,9 +174,13 @@
               </div>
               <button id="rider-home-link-card" class="button" type="button" data-rider-view-link="card" data-open-claim>Link a card</button>
             </div>
-            <section class="fare-policy-card" aria-labelledby="fare-policy-title"><h3 id="fare-policy-title">Fare information</h3><p id="fare-policy-copy" class="muted">Loading the operator's current fare rules…</p></section>
-            <div class="rider-section-heading"><p class="eyebrow">RECENT ACTIVITY</p><a class="rider-text-link" href="#" data-rider-view-link="activity">View all</a></div>
-            <div id="rider-recent-activity" class="rider-activity"></div>
+            <div class="rider-home-grid">
+              <section class="rider-activity-panel" aria-labelledby="recent-activity-title">
+                <div class="rider-section-heading"><h2 id="recent-activity-title">Recent activity</h2><a class="rider-text-link" href="#" data-rider-view-link="activity">View all</a></div>
+                <div id="rider-recent-activity" class="rider-activity"></div>
+              </section>
+              <section class="fare-policy-card" aria-labelledby="fare-policy-title"><p class="eyebrow">TRAVEL GUIDE</p><h3 id="fare-policy-title">Fare information</h3><p id="fare-policy-copy" class="muted">Loading the operator's current fare rules…</p></section>
+            </div>
           </section>
 
           <section class="rider-view" data-rider-view="card" hidden>
@@ -234,10 +242,13 @@
           </section>
         </div>
         <nav id="rider-bottom-nav" class="rider-bottom-nav" aria-label="Rider navigation">
+          <a class="wallet-nav-brand" href="/" aria-label="TAP Fare home"><span class="wallet-nav-mark" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="4" y="3" width="16" height="18" rx="4"></rect><path d="M4 11h16M8 18v2M16 18v2"></path><circle cx="8.5" cy="14.5" r="1"></circle><circle cx="15.5" cy="14.5" r="1"></circle></svg></span><span>TAP <b>FARE</b></span></a>
+          <span class="wallet-nav-label">WALLET</span>
           <a href="#" data-rider-tab="home" aria-label="Home" aria-current="page"><span aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 12 3l9 8"></path><path d="M5 9.7V21h5v-6h4v6h5V9.7"></path></svg></span><small>Home</small></a>
           <a href="#" data-rider-tab="card" aria-label="My Card"><span aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M3 10h18"></path><path d="M7 14.5h.01M10.5 14.5h.01M14 14.5h.01M17.5 14.5h.01"></path></svg></span><small>My Card</small></a>
           <a href="#" data-rider-tab="activity" aria-label="Activity"><span aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3.2 1.9"></path></svg></span><small>Activity</small></a>
           <a href="#" data-rider-tab="profile" aria-label="Profile"><span aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"></circle><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"></path></svg></span><small>Profile</small></a>
+          <a class="wallet-nav-help" href="/contact">Help &amp; support <span aria-hidden="true">↗</span></a>
         </nav>
       </section>
     </section>
