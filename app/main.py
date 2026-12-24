@@ -896,6 +896,16 @@ class TopupRequest(BaseModel):
     idempotency_key: uuid.UUID
 
 
+class RefundRequest(BaseModel):
+    card_id: str = Field(min_length=1, max_length=40)
+    amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+    fee_amount: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=10, decimal_places=2)
+    payment_method: Literal["CASH", "GCASH_QR"]
+    cashier_name: str = Field(default="Operator", min_length=1, max_length=120)
+    reason: Literal["unused_balance", "account_closure", "verified_duplicate_or_error", "verified_system_error"]
+    idempotency_key: uuid.UUID
+
+
 class CardBatchRequest(BaseModel):
     card_uids: list[str] = Field(min_length=1, max_length=100)
 
@@ -1727,6 +1737,11 @@ def delete_rider_account(
         ).fetchone()
         if account is None:
             failure = "missing"
+        elif db.execute(
+            "SELECT 1 FROM cards WHERE user_id = ? AND balance_cents > 0 LIMIT 1",
+            (account["id"],),
+        ).fetchone():
+            failure = "balance"
         elif account["password_set"]:
             if not payload.current_password or not _verify_secret(payload.current_password, account["password_hash"]):
                 failure = "password"
@@ -1756,6 +1771,14 @@ def delete_rider_account(
         raise HTTPException(status_code=404, detail="Account not found")
     if failure == "password":
         raise HTTPException(status_code=401, detail="Current password is incorrect")
+    if failure == "balance":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Account deletion is blocked while a linked fare card has a balance above ₱0. "
+                "Use the remaining balance or contact jimrudrojas060060@gmail.com to request a refund or cash-out before deleting your account."
+            ),
+        )
     if failure == "code_locked":
         raise HTTPException(status_code=429, detail="Too many incorrect codes. Request a new code and try again.")
     if failure == "code":
@@ -2153,6 +2176,86 @@ def topup_card(payload: TopupRequest) -> dict[str, object]:
         "card_number": card["card_number"],
         "balance": _cents_to_money(updated["balance_cents"]),
         "topup_amount": _cents_to_money(amount),
+    }
+
+
+@app.post("/api/cashier/refund", dependencies=[Operator])
+def refund_card_balance(payload: RefundRequest) -> dict[str, object]:
+    amount_cents = _money_to_cents(payload.amount)
+    fee_cents = _money_to_cents(payload.fee_amount)
+    if amount_cents <= 0:
+        raise HTTPException(status_code=422, detail="Refund amount must be greater than zero")
+    if fee_cents > amount_cents:
+        raise HTTPException(status_code=422, detail="Refund fees cannot exceed the balance being returned")
+    reason_labels = {
+        "unused_balance": "Unused balance within the refund window",
+        "account_closure": "Account closure",
+        "verified_duplicate_or_error": "Verified duplicate or erroneous charge/tap",
+        "verified_system_error": "Verified system error",
+    }
+    reason_text = reason_labels[payload.reason]
+    payout_cents = amount_cents - fee_cents
+    note = (
+        f"Verified manual refund/cash-out via {payload.payment_method}; "
+        f"payout={_cents_to_money(payout_cents)}; fee={_cents_to_money(fee_cents)}; "
+        f"reason={reason_text}; operator={payload.cashier_name.strip()}"
+    )
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        card = _find_card(db, payload.card_id, lock=True)
+        if card is None:
+            raise HTTPException(status_code=404, detail="Card not found")
+        existing = db.execute(
+            "SELECT card_id, amount_cents, kind, note FROM ledger_entries WHERE idempotency_key = ?",
+            (str(payload.idempotency_key),),
+        ).fetchone()
+        if existing is not None:
+            if (
+                existing["card_id"] != card["id"]
+                or existing["amount_cents"] != -amount_cents
+                or existing["kind"] != "refund"
+                or existing["note"] != note
+            ):
+                raise HTTPException(status_code=409, detail="Idempotency key was already used for a different refund")
+            current = db.execute("SELECT balance_cents FROM cards WHERE id = ?", (card["id"],)).fetchone()
+            db.commit()
+            return {
+                "status": "already_recorded",
+                "card_id": card["id"],
+                "card_number": card["card_number"],
+                "balance_debited": _cents_to_money(amount_cents),
+                "fee_amount": _cents_to_money(fee_cents),
+                "payout_amount": _cents_to_money(payout_cents),
+                "balance": _cents_to_money(current["balance_cents"]),
+            }
+        if card["balance_cents"] < amount_cents:
+            raise HTTPException(status_code=409, detail="Refund amount exceeds the card's remaining balance")
+        inserted = _insert_ledger_entry(
+            db,
+            card["id"],
+            -amount_cents,
+            "refund",
+            str(payload.idempotency_key),
+            note,
+        )
+        if not inserted:
+            raise HTTPException(status_code=409, detail="Idempotency key was used by another request")
+        updated_count = db.execute(
+            "UPDATE cards SET balance_cents = balance_cents - ? WHERE id = ? AND balance_cents >= ?",
+            (amount_cents, card["id"], amount_cents),
+        ).rowcount
+        if not updated_count:
+            raise HTTPException(status_code=409, detail="Card balance changed. Review the balance and retry.")
+        updated = db.execute("SELECT balance_cents FROM cards WHERE id = ?", (card["id"],)).fetchone()
+        db.commit()
+    return {
+        "status": "refund_recorded",
+        "card_id": card["id"],
+        "card_number": card["card_number"],
+        "balance_debited": _cents_to_money(amount_cents),
+        "fee_amount": _cents_to_money(fee_cents),
+        "payout_amount": _cents_to_money(payout_cents),
+        "balance": _cents_to_money(updated["balance_cents"]),
     }
 
 

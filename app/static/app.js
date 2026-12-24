@@ -1735,6 +1735,52 @@ $("#topup-form").addEventListener("submit", async (event) => {
   }
 });
 
+function renderRefundEstimate() {
+  const form = $("#refund-form");
+  const estimate = $("#refund-estimate");
+  const amount = Number(form.elements.amount.value);
+  const fee = Number(form.elements.fee_amount.value || 0);
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(fee) || fee < 0 || fee > amount) {
+    estimate.textContent = "Enter a balance debit and a fee between ₱0 and the balance debit.";
+    return;
+  }
+  estimate.textContent = `Card balance debit: ${money(amount)} · verified fee: ${money(fee)} · payout after fee: ${money(amount - fee)}.`;
+}
+
+$("#refund-form").addEventListener("input", renderRefundEstimate);
+$("#refund-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const formElement = event.currentTarget;
+  const payload = Object.fromEntries(new FormData(formElement));
+  const payout = Number(payload.amount) - Number(payload.fee_amount);
+  if (!window.confirm(`Record that a verified ${money(payout)} refund/cash-out has already been paid? This debits ${money(payload.amount)} from the card balance. Account deletion remains blocked until every linked card balance is ₱0.`)) return;
+  payload.idempotency_key = crypto.randomUUID();
+  const button = formElement.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    const result = await request("/api/cashier/refund", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }, true);
+    showReceipt($("#cashier-result"), "Verified refund recorded", [
+      ["Card", formatCardNumber(result.card_number) || result.card_id],
+      ["Balance debited", money(result.balance_debited)],
+      ["Fee", money(result.fee_amount)],
+      ["Payout", money(result.payout_amount)],
+      ["Method", payload.payment_method],
+      ["Remaining balance", money(result.balance)],
+    ]);
+    formElement.reset();
+    renderRefundEstimate();
+    await loadAdmin();
+    await loadCardInventory(inventoryOffset);
+  } catch (error) {
+    showNotice($("#refund-result"), error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $("#agent-float-form").addEventListener("submit", (event) => {
   event.preventDefault();
   void submitAgentFloat(event.currentTarget);

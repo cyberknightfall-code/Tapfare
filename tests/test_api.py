@@ -197,8 +197,6 @@ def test_account_deletion_removes_linked_balance_card_and_history(client):
         json={"card_number": card["card_number"], "claim_code": card["claim_code"]},
     )
     assert claimed.status_code == 200
-    assert load_card(client, card["card_id"], "50.00").status_code == 200
-
     response = client.request(
         "DELETE",
         "/api/account",
@@ -211,6 +209,50 @@ def test_account_deletion_removes_linked_balance_card_and_history(client):
         assert db.execute("SELECT 1 FROM rider_accounts WHERE id = ?", (account.json()["user"]["id"],)).fetchone() is None
         assert db.execute("SELECT 1 FROM cards WHERE id = ?", (card["card_id"],)).fetchone() is None
         assert db.execute("SELECT 1 FROM ledger_entries WHERE card_id = ?", (card["card_id"],)).fetchone() is None
+
+
+def test_account_deletion_blocks_positive_balance_until_verified_refund(client):
+    account = register_account(client)
+    card = issue_card(client).json()
+    assert client.post(
+        "/api/cards/claim",
+        json={"card_number": card["card_number"], "claim_code": card["claim_code"]},
+    ).status_code == 200
+    assert load_card(client, card["card_id"], "50.00").status_code == 200
+
+    deletion = {"confirmation": "DELETE", "current_password": "safe-passphrase-1"}
+    blocked = client.request("DELETE", "/api/account", json=deletion)
+    assert blocked.status_code == 409
+    assert "balance above ₱0" in blocked.json()["detail"]
+    assert "jimrudrojas060060@gmail.com" in blocked.json()["detail"]
+    assert client.get("/api/auth/session").json()["authenticated"] is True
+    with main._connect() as db:
+        current = db.execute("SELECT balance_cents FROM cards WHERE id = ?", (card["card_id"],)).fetchone()
+    assert current["balance_cents"] == 5000
+
+    refund_payload = {
+        "card_id": card["card_id"],
+        "amount": "50.00",
+        "fee_amount": "1.25",
+        "payment_method": "GCASH_QR",
+        "cashier_name": "Operator",
+        "reason": "account_closure",
+        "idempotency_key": str(uuid.uuid4()),
+    }
+    refund = client.post("/api/cashier/refund", headers=HEADERS, json=refund_payload)
+    assert refund.status_code == 200
+    assert refund.json()["balance_debited"] == "50.00"
+    assert refund.json()["fee_amount"] == "1.25"
+    assert refund.json()["payout_amount"] == "48.75"
+    assert refund.json()["balance"] == "0.00"
+    duplicate_refund = client.post("/api/cashier/refund", headers=HEADERS, json=refund_payload)
+    assert duplicate_refund.status_code == 200
+    assert duplicate_refund.json()["status"] == "already_recorded"
+
+    deletion_after_settlement = client.request("DELETE", "/api/account", json=deletion)
+    assert deletion_after_settlement.status_code == 200
+    with main._connect() as db:
+        assert db.execute("SELECT 1 FROM rider_accounts WHERE id = ?", (account.json()["user"]["id"],)).fetchone() is None
 
 
 def test_legal_pages_and_security_headers_are_available(client):

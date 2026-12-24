@@ -41,7 +41,7 @@
               <legend>Google account setup</legend>
               <label class="consent-check"><input id="google-terms-accepted" type="checkbox"> I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a>.</label>
               <label class="consent-check"><input id="google-privacy-acknowledged" type="checkbox"> I have read the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</label>
-              <label class="consent-check"><input id="google-age-confirmed" type="checkbox"> I meet the service's minimum age or have parent/guardian permission.</label>
+              <label class="consent-check"><input id="google-age-confirmed" type="checkbox"> I am at least 13 years old. If I am under 18, my parent or legal guardian has consented to my registration and use of stored-value cards.</label>
             </fieldset>
             <div id="google-signin-button"></div>
             <p id="google-auth-message" class="muted" role="status"></p>
@@ -68,7 +68,7 @@
                 <legend>Before creating your account</legend>
                 <label class="consent-check"><input name="terms_accepted" type="checkbox" required> I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>.</label>
                 <label class="consent-check"><input name="privacy_acknowledged" type="checkbox" required> I have read the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</label>
-                <label class="consent-check"><input name="age_confirmed" type="checkbox" required> I meet the service's minimum age or have parent/guardian permission.</label>
+                <label class="consent-check"><input name="age_confirmed" type="checkbox" required> I am at least 13 years old. If I am under 18, my parent or legal guardian has consented to my registration and use of stored-value cards.</label>
               </fieldset>
               <button class="button rider-submit" type="submit">Create account <span aria-hidden="true">→</span></button>
             </form>
@@ -101,7 +101,7 @@
           </section>
           <div id="rider-forgot-panel" class="rider-forgot-panel" hidden>
             <h3>Reset your password</h3>
-            <p class="muted">Password recovery is not available in the app yet. Contact [SUPPORT_EMAIL] for the operator's manual reset process. Do not share your password or verification code. If you linked Google, you can sign in with Google.</p>
+            <p class="muted">Password recovery is not available in the app yet. Contact <a href="mailto:jimrudrojas060060@gmail.com">jimrudrojas060060@gmail.com</a> for the operator's manual reset process. Do not share your password or verification code. If you linked Google, you can sign in with Google.</p>
             <button id="rider-forgot-close" class="button secondary" type="button">Back to sign in</button>
           </div>
           <div class="rider-auth-footer">
@@ -199,7 +199,7 @@
             <button id="rider-sign-out" class="button secondary rider-profile-signout" type="button">Sign out</button>
             <details class="account-delete-disclosure">
               <summary>Delete account and linked data</summary>
-              <p class="notice error">This permanently removes your account, linked card balances, card records, and related trip and load history. If a card has value, contact <span>[SUPPORT_EMAIL]</span> before continuing. Deletion cannot be undone.</p>
+              <p class="notice error">Deletion is blocked while any linked card has a balance above ₱0. Use the remaining balance or contact <a href="mailto:jimrudrojas060060@gmail.com">jimrudrojas060060@gmail.com</a> to request a refund or cash-out first. After all linked card balances are ₱0, deletion permanently removes your account, card records, ledger entries, and related trip history from the live database. Encrypted server backups are stated to be purged on a rolling 30-day cycle.</p>
               <form id="rider-delete-form" class="form-card">
                 <div id="rider-delete-password-field" class="rider-field"><label for="rider-delete-password">Current password</label><input id="rider-delete-password" name="current_password" type="password" autocomplete="current-password"></div>
                 <div id="rider-delete-code-fields" class="rider-field" hidden>
@@ -282,6 +282,19 @@
             <label>Payment method<select name="payment_method"><option value="CASH">Cash</option><option value="GCASH_QR">GCash QR</option></select></label>
             <label>Cashier name<input name="cashier_name" maxlength="120" value="Cashier"></label>
             <button class="button" type="submit">Confirm load</button>
+          </form>
+          <form id="refund-form" class="form-card">
+            <h3>Record verified refund or cash-out</h3>
+            <p class="muted">Use this staff-only form after support has reviewed eligibility and the Cash or GCash QR payout has actually been made. It debits the gross balance returned from the card. Any transfer fee is recorded separately.</p>
+            <label>Card ID<input name="card_id" required placeholder="SC-2C5B-GDC4"></label>
+            <label>Balance to debit (₱)<input name="amount" type="number" min="0.01" step="0.01" required></label>
+            <label>Verified payment/transfer fee (₱)<input name="fee_amount" type="number" min="0" step="0.01" value="0.00" required></label>
+            <p id="refund-estimate" class="pricing-estimate" aria-live="polite">Enter a balance debit and any verified fee to see the payout amount.</p>
+            <label>Manual payout method<select name="payment_method"><option value="CASH">Cash payout</option><option value="GCASH_QR">GCash QR payout</option></select></label>
+            <label>Verified reason<select name="reason"><option value="unused_balance">Unused balance within 7-day window</option><option value="account_closure">Account closure cash-out</option><option value="verified_duplicate_or_error">Verified duplicate or erroneous charge/tap</option><option value="verified_system_error">Verified system-error fare</option></select></label>
+            <label>Operator/cashier name<input name="cashier_name" maxlength="120" value="Operator" required></label>
+            <button class="button secondary" type="submit">Record payout and balance debit</button>
+            <div id="refund-result" class="result" aria-live="polite"></div>
           </form>
           <form id="agent-float-form" class="form-card">
             <h3>Register / buy store float</h3>
@@ -418,9 +431,9 @@
   </aside>
   <footer>
     <nav class="footer-links" aria-label="Legal and support links"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/refunds">Refunds</a><a href="/cookies">Cookies</a><a href="/delete-account">Delete account</a><a href="/contact">Contact</a><button id="cookie-settings" class="footer-link-button" type="button">Cookie settings</button></nav>
-    <p>[COMPANY_NAME] · [BUSINESS_ADDRESS] · Support: [SUPPORT_EMAIL]</p>
+    <p>SKILLPASS · Purok 2, Taripe Drive, Mangagoy, Bislig City, Surigao del Sur, Philippines · Support: <a href="mailto:jimrudrojas060060@gmail.com">jimrudrojas060060@gmail.com</a></p>
     <small>TAP Fare · DESFire taps require the companion NFC reader.</small>
   </footer>
-  <script src="/static/app.js?v=45"></script>
+  <script src="/static/app.js?v=46"></script>
 </body>
 </html>
