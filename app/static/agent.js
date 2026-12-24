@@ -2,8 +2,10 @@ const $ = (selector) => document.querySelector(selector);
 const money = (value) => `₱${Number(value).toFixed(2)}`;
 const TOKEN_KEY = "tap-agent-token";
 const AGENT_KEY = "tap-agent-id";
-let agentToken = localStorage.getItem(TOKEN_KEY) || "";
-let agentId = localStorage.getItem(AGENT_KEY) || "";
+localStorage.removeItem(TOKEN_KEY);
+localStorage.removeItem(AGENT_KEY);
+let agentToken = sessionStorage.getItem(TOKEN_KEY) || "";
+let agentId = sessionStorage.getItem(AGENT_KEY) || "";
 let store = null;
 let agentLoadRefId = "";
 
@@ -151,8 +153,8 @@ $("#agent-login-form").addEventListener("submit", async (event) => {
     });
     agentToken = data.access_token;
     agentId = data.agent_id;
-    localStorage.setItem(TOKEN_KEY, agentToken);
-    localStorage.setItem(AGENT_KEY, agentId);
+    sessionStorage.setItem(TOKEN_KEY, agentToken);
+    sessionStorage.setItem(AGENT_KEY, agentId);
     store = {
       store_name: data.store_name,
       location_name: data.location_name,
@@ -185,8 +187,8 @@ $("#agent-signout").addEventListener("click", async () => {
   agentToken = "";
   agentId = "";
   store = null;
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(AGENT_KEY);
+  sessionStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(AGENT_KEY);
   $("#agent-load-result").innerHTML = "";
   showLogin();
 });
@@ -201,7 +203,7 @@ async function restoreSession() {
     showConsole();
   } catch {
     agentToken = "";
-    localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
     showLogin();
   }
 }

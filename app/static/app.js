@@ -6,7 +6,9 @@ const storage = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
 };
-const operatorKey = () => localStorage.getItem("operatorKey") || sessionStorage.getItem("operatorKey") || "";
+const COOKIE_CONSENT_KEY = "tap-cookie-consent";
+localStorage.removeItem("operatorKey");
+const operatorKey = () => sessionStorage.getItem("operatorKey") || "";
 const auth = () => ({ "X-Operator-Key": operatorKey() });
 const money = (value) => `₱${Number(value).toFixed(2)}`;
 // Route checkpoints for the Golden Valley northbound corridor (Davao City ->
@@ -73,7 +75,7 @@ let operatorBranding = { operator_name: "Bus Operator", support_contact: "", app
 const INVENTORY_PAGE_SIZE = 20;
 const RIDER_VIEWS = ["home", "card", "activity", "profile"];
 const RIDER_ACTIVITY_PAGE = 20;
-let activeRiderView = "home";
+let activeRiderView = new URLSearchParams(window.location.search).get("manage") === "delete-account" ? "profile" : "home";
 let riderAccount = null;
 let riderActivityEntries = [];
 let riderActivityTotal = 0;
@@ -218,6 +220,10 @@ function renderRiderProfile() {
   const currentField = $("#rider-current-password").closest(".rider-field");
   currentField.hidden = !hasPassword;
   $("#rider-current-password").required = hasPassword;
+  $("#rider-delete-password-field").hidden = !hasPassword;
+  $("#rider-delete-password").required = hasPassword;
+  $("#rider-delete-code-fields").hidden = hasPassword;
+  $("#rider-delete-code").required = !hasPassword;
 }
 
 
@@ -255,7 +261,13 @@ function showReceipt(target, title, rows) {
 async function loadOperatorBranding() {
   try {
     const data = await request("/api/operator");
-    if (data && data.operator_name) operatorBranding = data;
+    if (data && data.operator_name) {
+      operatorBranding = data;
+      const farePolicy = $("#fare-policy-copy");
+      if (farePolicy) {
+        farePolicy.textContent = `Base fare ${money(data.base_fare)} covers up to ${Number(data.base_distance_km).toFixed(2)} km. Longer rides add ${money(data.per_km_rate)} per km, capped at ${money(data.max_fare)} per trip. If a tap location is unavailable, the base fare applies. The app does not show taxes or extra charges because none are configured here.`;
+      }
+    }
   } catch (error) {
     console.warn("Operator branding unavailable", error);
   }
@@ -586,6 +598,25 @@ function renderAgentOptions() {
   if (active.some((agent) => agent.agent_id === previousPin)) pinSelect.value = previousPin;
 }
 
+function renderFloatEstimate() {
+  const form = $("#agent-float-form");
+  const estimate = $("#agent-float-estimate");
+  if (!form || !estimate) return;
+  const amount = Number(form.elements.face_value.value);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    estimate.textContent = "Enter a float amount to see the amount due before recording the purchase.";
+    return;
+  }
+  const selectedAgent = agents.find((agent) => agent.agent_id === form.elements.agent_id.value);
+  const discountRate = selectedAgent ? Number(selectedAgent.discount_rate) : Number(form.elements.discount_rate.value || 0);
+  if (!Number.isFinite(discountRate) || discountRate < 0 || discountRate > 1) {
+    estimate.textContent = "Choose a valid discount rate to calculate the amount due.";
+    return;
+  }
+  const discount = Math.round(amount * 100 * discountRate) / 100;
+  estimate.textContent = `Store float: ${money(amount)} · discount: ${money(discount)} · amount due: ${money(amount - discount)}. No taxes or extra fees are added by this app.`;
+}
+
 async function loadAgents() {
   try {
     agents = await request("/agents", {}, true);
@@ -593,6 +624,7 @@ async function loadAgents() {
     agents = [];
   }
   renderAgentOptions();
+  renderFloatEstimate();
 }
 
 async function submitAgentFloat(formElement) {
@@ -997,7 +1029,12 @@ async function renderGoogleSignIn(clientId) {
       try {
         await request("/api/auth/google", {
           method: "POST",
-          body: JSON.stringify({ credential: credentialResponse.credential })
+          body: JSON.stringify({
+            credential: credentialResponse.credential,
+            terms_accepted: $("#google-terms-accepted").checked,
+            privacy_acknowledged: $("#google-privacy-acknowledged").checked,
+            age_confirmed: $("#google-age-confirmed").checked
+          })
         });
         await refreshRiderAccount();
         showNotice($("#rider-auth-status"), "Signed in with Google.");
@@ -1025,10 +1062,12 @@ async function renderGoogleSignIn(clientId) {
 }
 
 async function initializeGoogleSignIn() {
+  if (staffPortal || localStorage.getItem(COOKIE_CONSENT_KEY) !== "google") return;
   try {
     const config = await request("/api/auth/google/config");
     if (!config.enabled || !config.client_id) return;
     $("#google-auth-panel").hidden = false;
+    $(".google-auth-note").textContent = "Google sign-in shares the account details described in the Privacy Policy with Google for authentication.";
     $("#google-auth-message").textContent = "Loading Google sign-in…";
     await loadGoogleIdentityLibrary();
     await renderGoogleSignIn(config.client_id);
@@ -1038,9 +1077,19 @@ async function initializeGoogleSignIn() {
   }
 }
 
+function disableGoogleSignIn() {
+  const panel = $("#google-auth-panel");
+  if (!panel) return;
+  panel.hidden = true;
+  $("#google-signin-button").replaceChildren();
+  $("#google-auth-message").textContent = "";
+  $("#google-terms-accepted").checked = false;
+  $("#google-privacy-acknowledged").checked = false;
+  $("#google-age-confirmed").checked = false;
+}
+
 async function restoreStaffOnLogin(key, status, button) {
-  localStorage.setItem("operatorKey", key);
-  sessionStorage.removeItem("operatorKey");
+  sessionStorage.setItem("operatorKey", key);
   try {
     await loadVehicles();
     await loadAdmin();
@@ -1063,7 +1112,7 @@ async function restoreStaffOnLogin(key, status, button) {
       button.disabled = false;
       return;
     }
-    localStorage.removeItem("operatorKey");
+    sessionStorage.removeItem("operatorKey");
     status.className = "notice error";
     status.textContent = `Could not verify key: ${error.message}`;
   } finally {
@@ -1112,15 +1161,75 @@ $("#staff-sign-out").addEventListener("click", async () => {
 $("#rider-register-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const formElement = event.currentTarget;
-  const payload = Object.fromEntries(new FormData(formElement));
+  const formData = new FormData(formElement);
+  const payload = {
+    email: String(formData.get("email") || "").trim(),
+    full_name: String(formData.get("full_name") || "").trim(),
+    password: String(formData.get("password") || ""),
+    terms_accepted: formElement.elements.terms_accepted.checked,
+    privacy_acknowledged: formElement.elements.privacy_acknowledged.checked,
+    age_confirmed: formElement.elements.age_confirmed.checked
+  };
   try {
     await request("/api/auth/register", { method: "POST", body: JSON.stringify(payload) });
     formElement.reset();
-    await refreshRiderAccount();
-    showNotice($("#rider-auth-status"), "Account created. You can now claim your card.");
+    $("#rider-verify-form").elements.email.value = payload.email;
+    $("#rider-verify-email").textContent = payload.email;
+    $("#rider-auth-tabs").hidden = true;
+    $(".auth-panels").hidden = true;
+    $(".auth-divider").hidden = true;
+    $(".rider-auth-footer").hidden = true;
+    $("#google-auth-panel").hidden = true;
+    $("#rider-forgot-panel").hidden = true;
+    $("#rider-verify-panel").hidden = false;
+    $("#rider-verify-form").elements.code.focus();
+    showNotice($("#rider-auth-status"), "We sent a six-digit verification code to your email.");
   } catch (error) {
     showNotice($("#rider-auth-status"), error.message, "error");
   }
+});
+
+$("#rider-verify-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const formElement = event.currentTarget;
+  const data = Object.fromEntries(new FormData(formElement));
+  const button = formElement.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    await request("/api/auth/verify-email", { method: "POST", body: JSON.stringify(data) });
+    await refreshRiderAccount();
+    showNotice($("#rider-account-status"), "Email verified. Your account is ready.");
+  } catch (error) {
+    showNotice($("#rider-auth-status"), error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#rider-resend-verification").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const email = $("#rider-verify-form").elements.email.value;
+    const result = await request("/api/auth/resend-verification", {
+      method: "POST",
+      body: JSON.stringify({ email })
+    });
+    showNotice($("#rider-auth-status"), result.message);
+  } catch (error) {
+    showNotice($("#rider-auth-status"), error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#rider-cancel-verification").addEventListener("click", () => {
+  $("#rider-verify-panel").hidden = true;
+  $("#rider-auth-tabs").hidden = false;
+  $(".auth-panels").hidden = false;
+  $(".auth-divider").hidden = false;
+  $(".rider-auth-footer").hidden = false;
+  setRiderAuthMode("login");
 });
 
 $("#rider-auth-tabs").addEventListener("click", (event) => {
@@ -1159,6 +1268,16 @@ $("#rider-login-form").addEventListener("submit", async (event) => {
     await refreshRiderAccount();
     showNotice($("#rider-auth-status"), "Signed in.");
   } catch (error) {
+    if (error.status === 403) {
+      $("#rider-verify-form").elements.email.value = String(payload.email || "").trim();
+      $("#rider-verify-email").textContent = String(payload.email || "").trim();
+      $("#rider-auth-tabs").hidden = true;
+      $(".auth-panels").hidden = true;
+      $(".auth-divider").hidden = true;
+      $(".rider-auth-footer").hidden = true;
+      $("#google-auth-panel").hidden = true;
+      $("#rider-verify-panel").hidden = false;
+    }
     showNotice($("#rider-auth-status"), error.message, "error");
   }
 });
@@ -1273,6 +1392,59 @@ $("#rider-password-form").addEventListener("submit", async (event) => {
     formElement.reset();
     await refreshRiderAccount();
     showNotice($("#rider-profile-status"), "Password updated.");
+  } catch (error) {
+    showNotice($("#rider-profile-status"), error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#rider-delete-send-code").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await request("/api/account/deletion-code", { method: "POST" });
+    showNotice($("#rider-profile-status"), result.message);
+    $("#rider-delete-code").focus();
+  } catch (error) {
+    showNotice($("#rider-profile-status"), error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#rider-delete-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const formElement = event.currentTarget;
+  if (!window.confirm("Delete your TAP Fare account and all linked card, balance, and trip data? This cannot be undone.")) return;
+  const data = Object.fromEntries(new FormData(formElement));
+  const button = formElement.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    await request("/api/account", {
+      method: "DELETE",
+      body: JSON.stringify({
+        confirmation: data.confirmation,
+        current_password: data.current_password || null,
+        email_code: data.email_code || null
+      })
+    });
+    localStorage.removeItem("tap-rider-notif-seen");
+    riderAccount = null;
+    riderActivityEntries = [];
+    riderActivityTotal = 0;
+    formElement.reset();
+    $("#rider-account").hidden = true;
+    $("#public-hero").hidden = false;
+    $("#rider-auth").hidden = false;
+    $("#rider-verify-panel").hidden = true;
+    $("#rider-auth-tabs").hidden = false;
+    $(".auth-panels").hidden = false;
+    $(".auth-divider").hidden = false;
+    $(".rider-auth-footer").hidden = false;
+    setRiderAuthMode("login");
+    showNotice($("#rider-auth-status"), "Your account and linked data were deleted.");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   } catch (error) {
     showNotice($("#rider-profile-status"), error.message, "error");
   } finally {
@@ -1568,6 +1740,9 @@ $("#agent-float-form").addEventListener("submit", (event) => {
   void submitAgentFloat(event.currentTarget);
 });
 
+$("#agent-float-form").addEventListener("input", renderFloatEstimate);
+$("#agent-float-agent").addEventListener("change", renderFloatEstimate);
+
 $("#agent-pin-form").addEventListener("submit", (event) => {
   event.preventDefault();
   void submitAgentPin(event.currentTarget);
@@ -1709,7 +1884,30 @@ $("#vehicle-form").addEventListener("submit", async (event) => {
   }
 });
 
+function initializeCookiePreferences() {
+  const banner = $("#cookie-consent-banner");
+  const savedChoice = localStorage.getItem(COOKIE_CONSENT_KEY);
+  banner.hidden = Boolean(savedChoice);
+  if (savedChoice === "google") void initializeGoogleSignIn();
+  $("#cookie-essential-only").addEventListener("click", () => {
+    localStorage.setItem(COOKIE_CONSENT_KEY, "essential");
+    banner.hidden = true;
+    disableGoogleSignIn();
+  });
+  $("#cookie-enable-google").addEventListener("click", () => {
+    localStorage.setItem(COOKIE_CONSENT_KEY, "google");
+    banner.hidden = true;
+    $("#google-auth-panel").hidden = false;
+    void initializeGoogleSignIn();
+  });
+  $("#cookie-settings").addEventListener("click", () => {
+    banner.hidden = false;
+    $("#cookie-essential-only").focus();
+  });
+}
+
 void loadOperatorBranding();
+initializeCookiePreferences();
 
 if (staffPortal) {
   $(".hero").hidden = true;
@@ -1739,5 +1937,4 @@ if (staffPortal) {
   window.setInterval(syncAllQueues, 15000);
 } else {
   restoreRiderAccount();
-  initializeGoogleSignIn();
 }

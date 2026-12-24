@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#087653">
+  <title>Privacy Policy · TAP Fare</title>
+  <link rel="stylesheet" href="/static/styles.css?v=45">
+</head>
+<body class="legal-mode">
+  <header class="topbar"><a class="brand" href="/">TAP<span>FARE</span></a><nav aria-label="Legal pages"><a href="/terms">Terms</a><a href="/cookies">Cookies</a><a href="/contact">Contact</a></nav></header>
+  <main class="legal-content">
+    <p class="eyebrow">TAP FARE · PRE-LAUNCH DRAFT</p>
+    <h1>Privacy Policy</h1>
+    <p class="notice error">Before public release, replace every bracketed field and have the final notice reviewed by the responsible privacy professional or legal adviser.</p>
+    <p><strong>Effective date:</strong> [EFFECTIVE_DATE]. This notice describes the current TAP Fare web application and its account, fare-card, driver, cashier, and store-agent services.</p>
+
+    <h2>Who is responsible for your data</h2>
+    <p>The personal information controller is <strong>[COMPANY_NAME]</strong>, at <strong>[BUSINESS_ADDRESS]</strong>. Privacy questions and requests can be sent to <strong>[SUPPORT_EMAIL]</strong>. Confirm the legal entity and privacy contact before release.</p>
+
+    <h2>Information the app processes</h2>
+    <ul>
+      <li><strong>Account and authentication:</strong> name, email address, password hash, Google account subject when Google sign-in is used, verification status, acceptance records, session-token hashes, and short-lived security rate-limit hashes. Passwords and session tokens are not stored in plain text on the server.</li>
+      <li><strong>Fare cards and balances:</strong> DESFire card UID, printed Card ID, card state, balance, claim-code and secure-token hashes, and account-to-card link.</li>
+      <li><strong>Loads and rides:</strong> amount, load or fare type, payment method selected by staff, cashier/store reference, card and vehicle identifiers, trip timestamps, and resulting balance.</li>
+      <li><strong>Location:</strong> the driver device can provide GPS coordinates with tap events so the server can calculate a fare. Exact coordinates are held only while a passenger ride is open and are removed from completed trip records; stored trip records keep the derived distance and City/Barangay/Purok labels. On a driver device, queued unsynced events can temporarily contain coordinates and card-reader credentials in browser local storage.</li>
+      <li><strong>Device storage:</strong> the browser keeps an offline active-card roster, pending tap/trip queue, active vehicle/run, local notification-read time, and app-shell files. The operator key and store-agent session are kept in tab session storage and cleared when that tab session ends.</li>
+    </ul>
+
+    <h2>Why information is used</h2>
+    <p>Information is used to create and secure accounts, verify email addresses, link and manage fare cards, maintain balances and transaction records, calculate and reconcile fares, sync offline taps, prevent fraud and duplicate charges, provide operator reports, and respond to support requests. The operator must document its lawful basis for each purpose and the retention period for financial and transport records.</p>
+
+    <h2>Sharing and service providers</h2>
+    <p>Authorized TAP Fare operators, cashiers, drivers, and participating reload stores can see the operational information needed for card issuance, loading, fare processing, and support. If enabled, the Google Identity Services browser script and the server-side <code>google-auth</code> package process Google sign-in claims. The configured SMTP provider receives the destination email address and one-time code to deliver account-security messages. The documented hosted deployment can use Render for app hosting and Supabase/PostgreSQL for storage; the actual providers depend on deployment configuration. No advertising or analytics SDK is currently included. Do not advertise that data is never shared: service providers and authorized operators process it for these functions.</p>
+
+    <h2>Cookies and similar storage</h2>
+    <p>The app uses an HttpOnly rider-session cookie for sign-in and a short-lived Google nonce cookie only during Google sign-in. Browser local storage supports offline trip queues and app preferences. Session storage holds staff/store credentials for the active tab. The service worker caches the app shell. Details are on the <a href="/cookies">Cookie Policy</a>. Google sign-in is loaded only after you allow it in cookie preferences.</p>
+
+    <h2>Retention and deletion</h2>
+    <p>Email verification and deletion codes expire after 10 minutes and are stored as hashes. Rider sessions expire after 7 days. Failed sign-in rate-limit records are deleted after their 15-minute window. Account deletion removes the rider account, its linked cards, balances, ledger entries, and associated trip records from the primary database. This is permanent. Backups and provider logs may retain data for <strong>[BACKUP_AND_PROVIDER_LOG_RETENTION]</strong>; set that period with the hosting and email providers before release. Any records retained for legal, fraud, or reconciliation reasons must be identified here with their basis and period.</p>
+
+    <h2>Your choices and requests</h2>
+    <p>You can access or correct account details through the app profile and request deletion from the profile or the <a href="/delete-account">account deletion page</a>. You can also contact [SUPPORT_EMAIL] for privacy requests. Complete this contact and identity-verification process before launch. For Philippine users, confirm the notice and rights process against the Data Privacy Act and applicable National Privacy Commission guidance.</p>
+
+    <h2>Children and age eligibility</h2>
+    <p>The service minimum age is <strong>[MINIMUM_AGE]</strong>. The signup form asks users to confirm eligibility or parent/guardian permission; that checkbox is not a substitute for a required parental-consent process. Confirm the intended Play Store audience and add any required age-screening or guardian workflow before collecting children's data.</p>
+
+    <h2>Security</h2>
+    <p>The app uses password hashing, hashed server-side session tokens, short-lived email codes, login throttling, HTTPS-dependent secure cookies, and access controls. No online service can promise zero risk. Production security also depends on HTTPS, database access controls, backups, staff account controls, and provider configuration.</p>
+
+    <p><a class="button secondary" href="/">Back to TAP Fare</a> <a href="/terms">Terms of Service</a> · <a href="/refunds">Refund Policy</a> · <a href="/contact">Contact</a></p>
+  </main>
+</body>
+</html>

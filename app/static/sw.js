@@ -1,5 +1,5 @@
-const CACHE = "tap-fare-v43";
-const CORE = ["/", "/staff", "/agent", "/static/index.html", "/static/agent.html", "/static/styles.css?v=43", "/static/app.js?v=43", "/static/agent.js?v=43", "/static/manifest.webmanifest"];
+const CACHE = "tap-fare-v45";
+const CORE = ["/", "/staff", "/agent", "/static/index.html", "/static/agent.html", "/static/styles.css?v=45", "/static/app.js?v=45", "/static/agent.js?v=45", "/static/manifest.webmanifest", "/static/icon-192.png", "/static/icon-512.png"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(CORE)).then(() => self.skipWaiting()));
 });
@@ -14,6 +14,10 @@ self.addEventListener("fetch", (event) => {
     || event.request.headers.has("authorization")
     || event.request.headers.has("x-operator-key")
   ) return;
+  if (["/privacy", "/terms", "/refunds", "/cookies", "/contact", "/delete-account"].includes(url.pathname)) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
   if (url.origin === self.location.origin) {
     event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request).then((response) => {
       if (response.ok) caches.open(CACHE).then((cache) => cache.put(event.request, response.clone()));

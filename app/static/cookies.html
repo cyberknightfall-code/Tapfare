@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#087653">
+  <title>Cookie and Storage Policy · TAP Fare</title>
+  <link rel="stylesheet" href="/static/styles.css?v=45">
+</head>
+<body class="legal-mode">
+  <header class="topbar"><a class="brand" href="/">TAP<span>FARE</span></a><nav aria-label="Legal pages"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Contact</a></nav></header>
+  <main class="legal-content">
+    <p class="eyebrow">TAP FARE · PRE-LAUNCH DRAFT</p>
+    <h1>Cookie and Storage Policy</h1>
+    <p class="notice error">Confirm this inventory against the final deployed Android wrapper and providers before release. Native app storage may add items not present in this web repository.</p>
+
+    <h2>Cookies</h2>
+    <ul>
+      <li><strong>rider_session:</strong> HttpOnly sign-in session cookie, valid for up to 7 days. It is necessary to keep a rider signed in and cannot be read by page JavaScript.</li>
+      <li><strong>google_oauth_nonce:</strong> HttpOnly, short-lived (10 minutes), used only during Google sign-in to bind the sign-in response to the request.</li>
+    </ul>
+
+    <h2>Browser storage</h2>
+    <ul>
+      <li><strong>Local storage:</strong> offline active-card roster, fare queue, pending tap queue, open passenger-ride state, last-scan cooldown, vehicle/run selection, base fare cache, rider notification-read time, and the cookie preference. Pending offline tap records can include card identifiers, card-reader credentials, timestamps, and GPS coordinates until they sync.</li>
+      <li><strong>Session storage:</strong> the staff operator key and store-agent session token/ID for the current browser tab. These are cleared when the tab session ends. The app clears old versions of these values from local storage when loaded.</li>
+      <li><strong>Service worker cache:</strong> static app-shell HTML, CSS, JavaScript, manifest, and offline pages. Authentication and account API responses are not intentionally cached as app-shell data.</li>
+    </ul>
+
+    <h2>Optional Google sign-in</h2>
+    <p>The Google Identity Services script is not loaded until a user selects “Allow Google sign-in” in the preference banner. It is used only for sign-in, not advertising or analytics. Google may use its own cookies and processing when a user chooses that service; see Google's own notices.</p>
+
+    <h2>Analytics and marketing</h2>
+    <p>No analytics, advertising, or marketing scripts are currently present in this repository. No marketing email templates are present. If those tools are added later, update this page and the consent controls before enabling them.</p>
+
+    <h2>Changing your choice</h2>
+    <p>Use “Cookie settings” in the app footer to change whether Google sign-in is enabled. Essential session and offline storage cannot be disabled while using the corresponding app features.</p>
+    <p>Privacy contact: [COMPANY_NAME], [BUSINESS_ADDRESS], [SUPPORT_EMAIL].</p>
+    <p><a class="button secondary" href="/">Back to TAP Fare</a> · <a href="/privacy">Privacy Policy</a></p>
+  </main>
+</body>
+</html>

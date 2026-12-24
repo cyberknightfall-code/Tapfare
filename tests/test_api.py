@@ -18,7 +18,14 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE_URL", None)
     monkeypatch.setattr(main, "OPERATOR_API_KEY", KEY)
     monkeypatch.setattr(main, "GOOGLE_CLIENT_ID", "")
+    email_codes = {}
+    monkeypatch.setattr(
+        main,
+        "_send_email_code",
+        lambda email, code, purpose: email_codes.__setitem__((email, purpose), code),
+    )
     with TestClient(main.app, base_url="https://testserver") as test_client:
+        test_client.email_codes = email_codes
         yield test_client
 
 
@@ -27,10 +34,21 @@ def new_uid():
 
 
 def register_account(client, email="rider@example.com"):
-    return client.post(
+    response = client.post(
         "/api/auth/register",
-        json={"email": email, "full_name": "A Rider", "password": "safe-passphrase-1"},
+        json={
+            "email": email,
+            "full_name": "A Rider",
+            "password": "safe-passphrase-1",
+            "terms_accepted": True,
+            "privacy_acknowledged": True,
+            "age_confirmed": True,
+        },
     )
+    if response.status_code == 202:
+        code = client.email_codes[(email.lower(), "verify_email")]
+        return client.post("/api/auth/verify-email", json={"email": email, "code": code})
+    return response
 
 
 def issue_card(client, card_uid=None):
@@ -105,7 +123,7 @@ def test_account_registration_claims_card_and_hides_credentials(client):
     assert len(card["secure_token"]) == 32
 
     registered = register_account(client)
-    assert registered.status_code == 201
+    assert registered.status_code == 200
     assert "httponly" in registered.headers["set-cookie"].lower()
     assert registered.headers["cache-control"] == "no-store"
     assert client.get("/api/auth/session").json()["authenticated"] is True
@@ -134,6 +152,83 @@ def test_account_registration_claims_card_and_hides_credentials(client):
     assert "password_hash" not in duplicate_email.text
 
 
+def test_email_verification_is_required_before_rider_login(client):
+    response = client.post(
+        "/api/auth/register",
+        json={
+            "email": "verify@example.com",
+            "full_name": "Verify Rider",
+            "password": "safe-passphrase-1",
+            "terms_accepted": True,
+            "privacy_acknowledged": True,
+            "age_confirmed": True,
+        },
+    )
+    assert response.status_code == 202
+    assert response.json()["verification_required"] is True
+    assert "set-cookie" not in response.headers
+    assert "code" not in response.json()
+    pending_login = client.post(
+        "/api/auth/login",
+        json={"email": "verify@example.com", "password": "safe-passphrase-1"},
+    )
+    assert pending_login.status_code == 403
+
+    code = client.email_codes[("verify@example.com", "verify_email")]
+    invalid = client.post(
+        "/api/auth/verify-email",
+        json={"email": "verify@example.com", "code": "000000" if code != "000000" else "000001"},
+    )
+    assert invalid.status_code == 400
+    verified = client.post(
+        "/api/auth/verify-email",
+        json={"email": "verify@example.com", "code": code},
+    )
+    assert verified.status_code == 200
+    assert "httponly" in verified.headers["set-cookie"].lower()
+    assert client.get("/api/auth/session").json()["authenticated"] is True
+
+
+def test_account_deletion_removes_linked_balance_card_and_history(client):
+    account = register_account(client)
+    card = issue_card(client).json()
+    claimed = client.post(
+        "/api/cards/claim",
+        json={"card_number": card["card_number"], "claim_code": card["claim_code"]},
+    )
+    assert claimed.status_code == 200
+    assert load_card(client, card["card_id"], "50.00").status_code == 200
+
+    response = client.request(
+        "DELETE",
+        "/api/account",
+        json={"confirmation": "DELETE", "current_password": "safe-passphrase-1"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "account and linked data deleted"
+    assert client.get("/api/auth/session").json()["authenticated"] is False
+    with main._connect() as db:
+        assert db.execute("SELECT 1 FROM rider_accounts WHERE id = ?", (account.json()["user"]["id"],)).fetchone() is None
+        assert db.execute("SELECT 1 FROM cards WHERE id = ?", (card["card_id"],)).fetchone() is None
+        assert db.execute("SELECT 1 FROM ledger_entries WHERE card_id = ?", (card["card_id"],)).fetchone() is None
+
+
+def test_legal_pages_and_security_headers_are_available(client):
+    for route, heading in (
+        ("/privacy", "Privacy Policy"),
+        ("/terms", "Terms of Service"),
+        ("/refunds", "Refund Policy"),
+        ("/cookies", "Cookie and Storage Policy"),
+        ("/contact", "Contact and support"),
+        ("/delete-account", "Delete your account"),
+    ):
+        response = client.get(route)
+        assert response.status_code == 200
+        assert heading in response.text
+        assert "X-Content-Type-Options" in response.headers
+        assert response.headers["X-Frame-Options"] == "DENY"
+
+
 def test_google_sign_in_verifies_nonce_and_creates_account(client, monkeypatch):
     client_id = "tapfare-test-client.apps.googleusercontent.com"
     monkeypatch.setattr(main, "GOOGLE_CLIENT_ID", client_id)
@@ -157,14 +252,14 @@ def test_google_sign_in_verifies_nonce_and_creates_account(client, monkeypatch):
     monkeypatch.setattr(main, "verify_oauth2_token", fake_verify)
     assert client.post(
         "/api/auth/google",
-        json={"credential": "test-google-id-token"},
+        json={"credential": "test-google-id-token", "terms_accepted": True, "privacy_acknowledged": True, "age_confirmed": True},
     ).status_code == 401
 
     client.get("/api/auth/google/nonce")
     claims["nonce"] = "wrong-nonce"
     rejected = client.post(
         "/api/auth/google",
-        json={"credential": "test-google-id-token"},
+        json={"credential": "test-google-id-token", "terms_accepted": True, "privacy_acknowledged": True, "age_confirmed": True},
     )
     assert rejected.status_code == 401
 
@@ -172,7 +267,7 @@ def test_google_sign_in_verifies_nonce_and_creates_account(client, monkeypatch):
     claims["nonce"] = nonce
     signed_in = client.post(
         "/api/auth/google",
-        json={"credential": "test-google-id-token"},
+        json={"credential": "test-google-id-token", "terms_accepted": True, "privacy_acknowledged": True, "age_confirmed": True},
     )
     assert signed_in.status_code == 200
     assert "httponly" in signed_in.headers["set-cookie"].lower()
@@ -208,7 +303,10 @@ def test_google_sign_in_links_verified_email_to_existing_account(client, monkeyp
     monkeypatch.setattr(main, "verify_oauth2_token", fake_verify)
     nonce = client.get("/api/auth/google/nonce").json()["nonce"]
     claims["nonce"] = nonce
-    response = client.post("/api/auth/google", json={"credential": "test-google-id-token"})
+    response = client.post(
+        "/api/auth/google",
+        json={"credential": "test-google-id-token", "terms_accepted": True, "privacy_acknowledged": True, "age_confirmed": True},
+    )
     assert response.status_code == 200
     assert response.json()["user"]["id"] == existing["id"]
     with main._connect() as db:
@@ -823,8 +921,7 @@ def test_legacy_card_migration_preserves_balance_and_history(client):
     assert migrated_trip["id"] == old_trip_id
     roster = client.get("/api/offline-sync/riders", headers=HEADERS).json()["riders"]
     legacy = next(item for item in roster if item["card_uid"] == card_id)
-    assert legacy["full_name"] == "Legacy Rider"
-    assert legacy["balance"] == "85.00"
+    assert set(legacy) == {"card_uid"}
 
     # Migrated legacy cards carry no DESFire secure token, so taps cannot be verified.
     legacy_tap = client.post(
@@ -971,7 +1068,7 @@ def test_agent_load_deducts_quota_atomically_and_credits_card(client):
 
 def test_agent_load_reference_appears_in_rider_activity(client):
     card = issue_card(client).json()
-    assert register_account(client, "agent-rider@example.com").status_code == 201
+    assert register_account(client, "agent-rider@example.com").status_code == 200
     client.post(
         "/api/cards/claim",
         json={"card_number": card["card_number"], "claim_code": card["claim_code"]},

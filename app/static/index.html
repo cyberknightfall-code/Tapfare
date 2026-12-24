@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#087653">
   <title>TAP Fare</title>
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=43">
+  <link rel="stylesheet" href="/static/styles.css?v=45">
 </head>
 <body>
   <header class="topbar">
@@ -35,6 +36,13 @@
       <div id="rider-auth" hidden>
         <div class="rider-auth-card">
           <div id="google-auth-panel" class="google-auth-panel" hidden>
+            <p class="muted google-auth-note">Google sign-in loads only after you allow the optional Google service in cookie preferences.</p>
+            <fieldset class="auth-consents google-consents">
+              <legend>Google account setup</legend>
+              <label class="consent-check"><input id="google-terms-accepted" type="checkbox"> I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a>.</label>
+              <label class="consent-check"><input id="google-privacy-acknowledged" type="checkbox"> I have read the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</label>
+              <label class="consent-check"><input id="google-age-confirmed" type="checkbox"> I meet the service's minimum age or have parent/guardian permission.</label>
+            </fieldset>
             <div id="google-signin-button"></div>
             <p id="google-auth-message" class="muted" role="status"></p>
           </div>
@@ -56,6 +64,12 @@
                   </button>
                 </span>
               </div>
+              <fieldset class="auth-consents">
+                <legend>Before creating your account</legend>
+                <label class="consent-check"><input name="terms_accepted" type="checkbox" required> I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>.</label>
+                <label class="consent-check"><input name="privacy_acknowledged" type="checkbox" required> I have read the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</label>
+                <label class="consent-check"><input name="age_confirmed" type="checkbox" required> I meet the service's minimum age or have parent/guardian permission.</label>
+              </fieldset>
               <button class="button rider-submit" type="submit">Create account <span aria-hidden="true">→</span></button>
             </form>
             <form id="rider-login-form" class="form-card login-card" role="tabpanel" aria-labelledby="rider-login-tab">
@@ -73,9 +87,21 @@
               <button class="button rider-submit" type="submit">Sign in <span aria-hidden="true">→</span></button>
             </form>
           </div>
+          <section id="rider-verify-panel" class="rider-verify-panel" hidden aria-labelledby="rider-verify-title">
+            <p class="eyebrow">EMAIL VERIFICATION</p>
+            <h3 id="rider-verify-title">Check your inbox</h3>
+            <p class="muted">Enter the six-digit code sent to <b id="rider-verify-email"></b>. It expires in 10 minutes.</p>
+            <form id="rider-verify-form" class="form-card">
+              <input name="email" type="hidden">
+              <label>Verification code<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+              <button class="button" type="submit">Verify email</button>
+            </form>
+            <button id="rider-resend-verification" class="button secondary" type="button">Send a new code</button>
+            <button id="rider-cancel-verification" class="rider-text-link" type="button">Back to sign in</button>
+          </section>
           <div id="rider-forgot-panel" class="rider-forgot-panel" hidden>
             <h3>Reset your password</h3>
-            <p class="muted">TAP Fare does not email reset links yet. To reset a password, visit the cashier desk with your fare card and a valid ID and ask the operator to issue a new sign-in. If you linked Google, you can sign in with Google instead.</p>
+            <p class="muted">Password recovery is not available in the app yet. Contact [SUPPORT_EMAIL] for the operator's manual reset process. Do not share your password or verification code. If you linked Google, you can sign in with Google.</p>
             <button id="rider-forgot-close" class="button secondary" type="button">Back to sign in</button>
           </div>
           <div class="rider-auth-footer">
@@ -123,6 +149,7 @@
               </div>
               <button id="rider-home-link-card" class="button" type="button" data-rider-view-link="card" data-open-claim>Link a card</button>
             </div>
+            <section class="fare-policy-card" aria-labelledby="fare-policy-title"><h3 id="fare-policy-title">Fare information</h3><p id="fare-policy-copy" class="muted">Loading the operator's current fare rules…</p></section>
             <div class="rider-section-heading"><p class="eyebrow">RECENT ACTIVITY</p><a class="rider-text-link" href="#" data-rider-view-link="activity">View all</a></div>
             <div id="rider-recent-activity" class="rider-activity"></div>
           </section>
@@ -170,6 +197,19 @@
             </form>
             <div id="rider-profile-status" class="result" role="status" aria-live="polite"></div>
             <button id="rider-sign-out" class="button secondary rider-profile-signout" type="button">Sign out</button>
+            <details class="account-delete-disclosure">
+              <summary>Delete account and linked data</summary>
+              <p class="notice error">This permanently removes your account, linked card balances, card records, and related trip and load history. If a card has value, contact <span>[SUPPORT_EMAIL]</span> before continuing. Deletion cannot be undone.</p>
+              <form id="rider-delete-form" class="form-card">
+                <div id="rider-delete-password-field" class="rider-field"><label for="rider-delete-password">Current password</label><input id="rider-delete-password" name="current_password" type="password" autocomplete="current-password"></div>
+                <div id="rider-delete-code-fields" class="rider-field" hidden>
+                  <button id="rider-delete-send-code" class="button secondary" type="button">Email me a confirmation code</button>
+                  <label for="rider-delete-code">Confirmation code</label><input id="rider-delete-code" name="email_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+                </div>
+                <label>Type DELETE to confirm<input name="confirmation" required pattern="DELETE" autocomplete="off"></label>
+                <button class="button danger-button" type="submit">Delete account permanently</button>
+              </form>
+            </details>
           </section>
         </div>
         <nav id="rider-bottom-nav" class="rider-bottom-nav" aria-label="Rider navigation">
@@ -211,7 +251,7 @@
         <div class="staff-workspace">
           <header class="staff-workspace-topbar">
             <div><b>Operations center</b><span>Manage cards, routes, and rides</span></div>
-            <span class="staff-session-badge"><i></i> Secure staff session</span>
+            <span class="staff-session-badge"><i></i> Staff access active</span>
           </header>
 
       <section id="cashier" class="panel">
@@ -236,6 +276,7 @@
           </form>
           <form id="topup-form" class="form-card">
             <h3>Add load</h3>
+            <p class="pricing-estimate">The amount entered is the exact amount added to the card and recorded as received by staff. Cash and GCash QR are manually accepted payment methods; this app adds no tax or extra fee. Maximum load: ₱5,000 per card.</p>
             <label>Card ID<input name="card_id" required placeholder="SC-2C5B-GDC4"></label>
             <label>Amount (₱)<input name="amount" type="number" min="0.01" step="0.01" required></label>
             <label>Payment method<select name="payment_method"><option value="CASH">Cash</option><option value="GCASH_QR">GCash QR</option></select></label>
@@ -251,6 +292,7 @@
             <label>Discount rate<input name="discount_rate" type="number" min="0" max="1" step="0.0001" value="0.02"></label>
             <label>Store PIN<input name="pin" type="password" minlength="4" maxlength="64" placeholder="Only for a new store"></label>
             <label>Float face value (₱)<input name="face_value" type="number" min="0.01" step="0.01" required></label>
+            <p id="agent-float-estimate" class="pricing-estimate" aria-live="polite">Enter a float amount to see the amount due before recording the purchase.</p>
             <button class="button" type="submit">Buy float</button>
             <div id="agent-float-result" class="result" aria-live="polite"></div>
           </form>
@@ -370,7 +412,15 @@
         </div>
     </section>
   </main>
-  <footer>TAP Fare · Prototype for local testing. DESFire taps require the companion NFC reader.</footer>
-  <script src="/static/app.js?v=43"></script>
+  <aside id="cookie-consent-banner" class="cookie-consent-banner" role="region" aria-labelledby="cookie-consent-title" hidden>
+    <div><b id="cookie-consent-title">Privacy choices</b><p>This app uses essential session and offline storage. Optional Google sign-in contacts Google only when enabled. No analytics or marketing scripts are currently included.</p><a href="/cookies">Cookie details</a></div>
+    <div class="cookie-consent-actions"><button id="cookie-essential-only" class="button secondary" type="button">Essential only</button><button id="cookie-enable-google" class="button" type="button">Allow Google sign-in</button></div>
+  </aside>
+  <footer>
+    <nav class="footer-links" aria-label="Legal and support links"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/refunds">Refunds</a><a href="/cookies">Cookies</a><a href="/delete-account">Delete account</a><a href="/contact">Contact</a><button id="cookie-settings" class="footer-link-button" type="button">Cookie settings</button></nav>
+    <p>[COMPANY_NAME] · [BUSINESS_ADDRESS] · Support: [SUPPORT_EMAIL]</p>
+    <small>TAP Fare · DESFire taps require the companion NFC reader.</small>
+  </footer>
+  <script src="/static/app.js?v=45"></script>
 </body>
 </html>

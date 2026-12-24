@@ -4,15 +4,19 @@ import csv
 import hashlib
 import hmac
 import io
+import logging
 import math
 import os
 import re
 import secrets
+import smtplib
+import ssl
 import sqlite3
 import uuid
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Generator, Literal
 
@@ -33,11 +37,26 @@ OPERATOR_API_KEY = os.environ.get("OPERATOR_API_KEY", "")
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
 OPERATOR_NAME = os.environ.get("OPERATOR_NAME", "").strip() or "Bus Operator"
 OPERATOR_SUPPORT_CONTACT = os.environ.get("OPERATOR_SUPPORT_CONTACT", "").strip()
-APP_MODE = os.environ.get("APP_MODE", "sandbox").strip().lower()
+APP_MODE = os.environ.get("APP_MODE", "live" if DATABASE_URL else "sandbox").strip().lower()
 if APP_MODE not in {"sandbox", "live"}:
     raise RuntimeError("APP_MODE must be 'sandbox' or 'live'")
+SMTP_HOST = os.environ.get("SMTP_HOST", "").strip()
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "").strip()
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+SMTP_FROM = os.environ.get("SMTP_FROM", "").strip()
+SMTP_USE_SSL = os.environ.get("SMTP_USE_SSL", "false").strip().lower() in {"1", "true", "yes"}
+SMTP_STARTTLS = os.environ.get("SMTP_STARTTLS", "true").strip().lower() in {"1", "true", "yes"}
+AUTH_LOGGER = logging.getLogger("tapfare.auth")
 MAX_CARD_BALANCE_CENTAVOS = 500_000
-RIDER_SESSION_DAYS = 30
+RIDER_SESSION_DAYS = 7
+EMAIL_CODE_MINUTES = 10
+EMAIL_CODE_RESEND_SECONDS = 60
+EMAIL_CODE_MAX_ATTEMPTS = 5
+AUTH_FAILURE_WINDOW_MINUTES = 15
+AUTH_FAILURE_LIMIT = 5
+TERMS_VERSION = "prelaunch-draft-1"
+PRIVACY_VERSION = "prelaunch-draft-1"
 
 
 def _environment_decimal(name: str, default: str) -> Decimal:
@@ -73,11 +92,39 @@ if (
 async def lifespan(_: FastAPI):
     if not OPERATOR_API_KEY:
         raise RuntimeError("Set OPERATOR_API_KEY before starting the app")
+    if APP_MODE == "live" and len(OPERATOR_API_KEY) < 32:
+        raise RuntimeError("Live mode requires an OPERATOR_API_KEY with at least 32 characters")
+    if APP_MODE == "live" and (not SMTP_HOST or not SMTP_FROM):
+        raise RuntimeError("Live mode requires SMTP_HOST and SMTP_FROM so email verification can be delivered")
+    if APP_MODE == "live" and not SMTP_USE_SSL and not SMTP_STARTTLS:
+        raise RuntimeError("Live mode requires SMTP over TLS")
     _init_db()
     yield
 
 
-app = FastAPI(title="TAP Fare", version="0.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="TAP Fare",
+    version="0.2.0",
+    lifespan=lifespan,
+    docs_url=None if APP_MODE == "live" else "/docs",
+    redoc_url=None if APP_MODE == "live" else "/redoc",
+    openapi_url=None if APP_MODE == "live" else "/openapi.json",
+)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)")
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip()
+    if request.url.scheme == "https" or forwarded_proto == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
 
 
 def _money_to_cents(value: Decimal) -> int:
@@ -242,6 +289,9 @@ def _verify_secret(raw: str, stored: str) -> bool:
         return False
     actual = hashlib.scrypt(raw.encode("utf-8"), salt=salt, n=2**14, r=8, p=1)
     return hmac.compare_digest(actual, expected)
+
+
+DUMMY_LOGIN_HASH = _hash_secret(secrets.token_urlsafe(32))
 
 
 def _hash_session_token(token: str) -> str:
@@ -409,6 +459,14 @@ def _init_db() -> None:
                 full_name TEXT NOT NULL,
                 password_hash TEXT NOT NULL,
                 google_sub TEXT,
+                password_set INTEGER NOT NULL DEFAULT 1,
+                email_verified INTEGER NOT NULL DEFAULT 0,
+                email_verified_at {timestamp_type},
+                terms_accepted_at {timestamp_type},
+                terms_version TEXT,
+                privacy_acknowledged_at {timestamp_type},
+                privacy_version TEXT,
+                age_confirmed_at {timestamp_type},
                 created_at {timestamp_type} NOT NULL
             );
             CREATE TABLE IF NOT EXISTS rider_sessions (
@@ -418,6 +476,22 @@ def _init_db() -> None:
                 created_at {timestamp_type} NOT NULL
             );
             CREATE INDEX IF NOT EXISTS rider_sessions_user_id_idx ON rider_sessions(user_id);
+            CREATE TABLE IF NOT EXISTS email_challenges (
+                user_id TEXT NOT NULL REFERENCES rider_accounts(id) ON DELETE CASCADE,
+                purpose TEXT NOT NULL CHECK (purpose IN ('verify_email', 'delete_account')),
+                code_hash TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                expires_at {timestamp_type} NOT NULL,
+                resend_after {timestamp_type} NOT NULL,
+                created_at {timestamp_type} NOT NULL,
+                PRIMARY KEY (user_id, purpose)
+            );
+            CREATE TABLE IF NOT EXISTS auth_attempt_windows (
+                key_hash TEXT PRIMARY KEY,
+                failures INTEGER NOT NULL DEFAULT 0,
+                window_started_at {timestamp_type} NOT NULL,
+                blocked_until {timestamp_type}
+            );
             CREATE TABLE IF NOT EXISTS cards (
                 id TEXT PRIMARY KEY,
                 user_id TEXT REFERENCES rider_accounts(id) ON DELETE SET NULL,
@@ -539,6 +613,19 @@ def _init_db() -> None:
             db.execute(
                 "ALTER TABLE rider_accounts ADD COLUMN password_set INTEGER NOT NULL DEFAULT 1"
             )
+        rider_columns = _table_columns(db, "rider_accounts")
+        if "email_verified" not in rider_columns:
+            db.execute(
+                "ALTER TABLE rider_accounts ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0"
+            )
+        for column in (
+            "email_verified_at", "terms_accepted_at", "privacy_acknowledged_at", "age_confirmed_at",
+        ):
+            if column not in rider_columns:
+                db.execute(f"ALTER TABLE rider_accounts ADD COLUMN {column} {timestamp_type}")
+        for column in ("terms_version", "privacy_version"):
+            if column not in rider_columns:
+                db.execute(f"ALTER TABLE rider_accounts ADD COLUMN {column} TEXT")
         if "secure_token_hash" not in _table_columns(db, "cards"):
             db.execute("ALTER TABLE cards ADD COLUMN secure_token_hash TEXT")
         if "card_number" not in _table_columns(db, "cards"):
@@ -568,6 +655,14 @@ def _init_db() -> None:
             _relax_sqlite_card_balance_check(db)
         db.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS cards_card_number_idx ON cards(card_number)"
+        )
+        # GPS is used to calculate the fare and resolve a route checkpoint. Keep
+        # the derived distance and place labels, but redact exact coordinates
+        # from completed trips and raw tap events.
+        db.execute("UPDATE tap_events SET lat = NULL, lng = NULL WHERE lat IS NOT NULL OR lng IS NOT NULL")
+        db.execute(
+            "UPDATE trips SET origin_lat = NULL, origin_lng = NULL, dest_lat = NULL, dest_lng = NULL "
+            "WHERE status <> 'open'"
         )
         db.commit()
         _migrate_legacy_cards(db)
@@ -689,20 +784,21 @@ def _backfill_card_numbers(db: DatabaseConnection) -> None:
 
 
 def require_operator_key(
+    request: Request,
     authorization: str | None = Header(default=None),
     x_operator_key: str | None = Header(default=None, alias="X-Operator-Key"),
 ) -> None:
+    key_hash = _assert_auth_not_limited("operator", request)
     bearer = authorization.removeprefix("Bearer ").strip() if authorization else ""
     operator_header = x_operator_key.strip() if x_operator_key else ""
-    if operator_header and bearer and (
-        not operator_header.isascii()
-        or not bearer.isascii()
-        or not hmac.compare_digest(operator_header, bearer)
-    ):
-        raise HTTPException(status_code=401, detail="Valid operator key required")
+    if operator_header and bearer and (not operator_header.isascii() or not bearer.isascii() or not hmac.compare_digest(operator_header, bearer)):
+        blocked = _record_auth_failure(key_hash)
+        raise HTTPException(status_code=429 if blocked else 401, detail="Valid operator key required")
     supplied = operator_header or bearer
     if not supplied.isascii() or not OPERATOR_API_KEY.isascii() or not hmac.compare_digest(supplied, OPERATOR_API_KEY):
-        raise HTTPException(status_code=401, detail="Valid operator key required")
+        blocked = _record_auth_failure(key_hash)
+        raise HTTPException(status_code=429 if blocked else 401, detail="Valid operator key required")
+    _clear_auth_failures(key_hash)
 
 
 Operator = Depends(require_operator_key)
@@ -736,11 +832,24 @@ class RiderRegistration(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     full_name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=8, max_length=128)
+    terms_accepted: bool
+    privacy_acknowledged: bool
+    age_confirmed: bool
+
+    @model_validator(mode="after")
+    def validate_signup_acknowledgements(self) -> "RiderRegistration":
+        if not self.terms_accepted or not self.privacy_acknowledged or not self.age_confirmed:
+            raise ValueError("Accept the Terms, acknowledge the Privacy Policy, and confirm age eligibility")
+        return self
 
 
 class RiderLogin(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=8, max_length=128)
+
+
+class EmailAddressRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
 
 
 class PasswordChange(BaseModel):
@@ -750,6 +859,20 @@ class PasswordChange(BaseModel):
 
 class GoogleLoginRequest(BaseModel):
     credential: str = Field(min_length=1, max_length=10000)
+    terms_accepted: bool = False
+    privacy_acknowledged: bool = False
+    age_confirmed: bool = False
+
+
+class EmailCodeRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class AccountDeleteRequest(BaseModel):
+    confirmation: Literal["DELETE"]
+    current_password: str | None = Field(default=None, max_length=128)
+    email_code: str | None = Field(default=None, pattern=r"^\d{6}$")
 
 
 class CardIssue(BaseModel):
@@ -888,6 +1011,165 @@ def _new_session(db: DatabaseConnection, user_id: str) -> str:
     return token
 
 
+def _timestamp_datetime(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def _issue_email_challenge(db: DatabaseConnection, user_id: str, purpose: str) -> str:
+    now = datetime.now(timezone.utc)
+    existing = db.execute(
+        "SELECT resend_after FROM email_challenges WHERE user_id = ? AND purpose = ?",
+        (user_id, purpose),
+    ).fetchone()
+    if existing and _timestamp_datetime(existing["resend_after"]) > now:
+        raise HTTPException(status_code=429, detail="Please wait before requesting another code")
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    db.execute(
+        "INSERT INTO email_challenges (user_id, purpose, code_hash, attempts, expires_at, resend_after, created_at) "
+        "VALUES (?, ?, ?, 0, ?, ?, ?) "
+        "ON CONFLICT (user_id, purpose) DO UPDATE SET code_hash = excluded.code_hash, attempts = 0, "
+        "expires_at = excluded.expires_at, resend_after = excluded.resend_after, created_at = excluded.created_at",
+        (
+            user_id,
+            purpose,
+            _hash_secret(code),
+            _db_timestamp(db, now + timedelta(minutes=EMAIL_CODE_MINUTES)),
+            _db_timestamp(db, now + timedelta(seconds=EMAIL_CODE_RESEND_SECONDS)),
+            _db_timestamp(db, now),
+        ),
+    )
+    return code
+
+
+def _consume_email_challenge(
+    db: DatabaseConnection,
+    user_id: str,
+    purpose: str,
+    code: str,
+) -> Literal["ok", "invalid", "locked"]:
+    row = db.execute(
+        "SELECT code_hash, attempts, expires_at FROM email_challenges WHERE user_id = ? AND purpose = ?"
+        + _lock_clause(db),
+        (user_id, purpose),
+    ).fetchone()
+    if row is None:
+        return "invalid"
+    if _timestamp_datetime(row["expires_at"]) <= datetime.now(timezone.utc):
+        db.execute("DELETE FROM email_challenges WHERE user_id = ? AND purpose = ?", (user_id, purpose))
+        return "invalid"
+    attempts = int(row["attempts"])
+    if attempts >= EMAIL_CODE_MAX_ATTEMPTS:
+        return "locked"
+    if _verify_secret(code, row["code_hash"]):
+        db.execute(
+            "DELETE FROM email_challenges WHERE user_id = ? AND purpose = ?",
+            (user_id, purpose),
+        )
+        return "ok"
+    db.execute(
+        "UPDATE email_challenges SET attempts = attempts + 1 WHERE user_id = ? AND purpose = ?",
+        (user_id, purpose),
+    )
+    return "locked" if attempts + 1 >= EMAIL_CODE_MAX_ATTEMPTS else "invalid"
+
+
+def _send_email_code(email: str, code: str, purpose: Literal["verify_email", "delete_account"]) -> None:
+    action = "verify your TAP Fare email address" if purpose == "verify_email" else "confirm your TAP Fare account deletion"
+    subject = "Your TAP Fare verification code" if purpose == "verify_email" else "Your TAP Fare account deletion code"
+    body = (
+        f"Use this one-time code to {action}: {code}\n\n"
+        f"The code expires in {EMAIL_CODE_MINUTES} minutes and can only be used once. "
+        "If you did not request this, ignore this message."
+    )
+    if not SMTP_HOST:
+        if APP_MODE == "sandbox":
+            AUTH_LOGGER.warning("Sandbox-only %s for %s: %s", purpose, email, code)
+            return
+        raise RuntimeError("Email delivery is not configured")
+    if not SMTP_FROM:
+        raise RuntimeError("SMTP_FROM is required when SMTP_HOST is configured")
+    if bool(SMTP_USERNAME) != bool(SMTP_PASSWORD):
+        raise RuntimeError("Configure both SMTP_USERNAME and SMTP_PASSWORD, or neither")
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = SMTP_FROM
+    message["To"] = email
+    message.set_content(body)
+    smtp_class = smtplib.SMTP_SSL if SMTP_USE_SSL else smtplib.SMTP
+    smtp_kwargs = {"context": ssl.create_default_context()} if SMTP_USE_SSL else {}
+    with smtp_class(SMTP_HOST, SMTP_PORT, timeout=10, **smtp_kwargs) as smtp:
+        if not SMTP_USE_SSL and SMTP_STARTTLS:
+            smtp.starttls(context=ssl.create_default_context())
+        if SMTP_USERNAME:
+            smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
+        smtp.send_message(message)
+
+
+def _auth_rate_key(scope: str, request: Request, identity: str = "") -> str:
+    client_ip = request.client.host if request.client else "unknown"
+    secret = OPERATOR_API_KEY.encode("utf-8") or b"tapfare-local-rate-limit"
+    raw = f"{scope}\0{client_ip}\0{identity.casefold()}".encode("utf-8")
+    return hmac.new(secret, raw, hashlib.sha256).hexdigest()
+
+
+def _assert_auth_not_limited(scope: str, request: Request, identity: str = "") -> str:
+    key_hash = _auth_rate_key(scope, request, identity)
+    with _connect() as db:
+        cutoff = _db_timestamp(db, datetime.now(timezone.utc) - timedelta(minutes=AUTH_FAILURE_WINDOW_MINUTES))
+        db.execute(
+            "DELETE FROM auth_attempt_windows WHERE window_started_at <= ? AND "
+            "(blocked_until IS NULL OR blocked_until <= ?)",
+            (cutoff, _db_timestamp(db, datetime.now(timezone.utc))),
+        )
+        db.commit()
+        row = db.execute(
+            "SELECT blocked_until FROM auth_attempt_windows WHERE key_hash = ?",
+            (key_hash,),
+        ).fetchone()
+    if row and row["blocked_until"] and _timestamp_datetime(row["blocked_until"]) > datetime.now(timezone.utc):
+        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again later.")
+    return key_hash
+
+
+def _record_auth_failure(key_hash: str) -> bool:
+    now = datetime.now(timezone.utc)
+    with _connect() as db:
+        db.execute("BEGIN" if db.postgres else "BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT failures, window_started_at FROM auth_attempt_windows WHERE key_hash = ?"
+            + _lock_clause(db),
+            (key_hash,),
+        ).fetchone()
+        if row is None or _timestamp_datetime(row["window_started_at"]) <= now - timedelta(minutes=AUTH_FAILURE_WINDOW_MINUTES):
+            failures = 1
+            window_started_at = now
+        else:
+            failures = int(row["failures"]) + 1
+            window_started_at = _timestamp_datetime(row["window_started_at"])
+        blocked_until = now + timedelta(minutes=AUTH_FAILURE_WINDOW_MINUTES) if failures >= AUTH_FAILURE_LIMIT else None
+        db.execute(
+            "INSERT INTO auth_attempt_windows (key_hash, failures, window_started_at, blocked_until) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT (key_hash) DO UPDATE SET failures = excluded.failures, "
+            "window_started_at = excluded.window_started_at, blocked_until = excluded.blocked_until",
+            (
+                key_hash,
+                failures,
+                _db_timestamp(db, window_started_at),
+                _db_timestamp(db, blocked_until) if blocked_until else None,
+            ),
+        )
+        db.commit()
+    return failures >= AUTH_FAILURE_LIMIT
+
+
+def _clear_auth_failures(key_hash: str) -> None:
+    with _connect() as db:
+        db.execute("DELETE FROM auth_attempt_windows WHERE key_hash = ?", (key_hash,))
+        db.commit()
+
+
 def _set_rider_cookie(response: Response, request: Request, token: str) -> None:
     forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip()
     response.set_cookie(
@@ -909,8 +1191,12 @@ def _rider_from_request(request: Request) -> dict[str, object] | None:
         account = db.execute(
             "SELECT a.id, a.email, a.full_name, a.password_set FROM rider_sessions s "
             "JOIN rider_accounts a ON a.id = s.user_id "
-            "WHERE s.token_hash = ? AND s.expires_at > ?",
-            (_hash_session_token(token), _db_timestamp(db, datetime.now(timezone.utc))),
+            "WHERE s.token_hash = ? AND s.expires_at > ? AND s.created_at > ?",
+            (
+                _hash_session_token(token),
+                _db_timestamp(db, datetime.now(timezone.utc)),
+                _db_timestamp(db, datetime.now(timezone.utc) - timedelta(days=RIDER_SESSION_DAYS)),
+            ),
         ).fetchone()
     if account is None:
         return None
@@ -1006,12 +1292,42 @@ def agent_portal() -> FileResponse:
     return FileResponse(ROOT / "static" / "agent.html")
 
 
+@app.get("/privacy", include_in_schema=False)
+def privacy_page() -> FileResponse:
+    return FileResponse(ROOT / "static" / "privacy.html")
+
+
+@app.get("/terms", include_in_schema=False)
+def terms_page() -> FileResponse:
+    return FileResponse(ROOT / "static" / "terms.html")
+
+
+@app.get("/refunds", include_in_schema=False)
+def refunds_page() -> FileResponse:
+    return FileResponse(ROOT / "static" / "refunds.html")
+
+
+@app.get("/cookies", include_in_schema=False)
+def cookies_page() -> FileResponse:
+    return FileResponse(ROOT / "static" / "cookies.html")
+
+
+@app.get("/contact", include_in_schema=False)
+def contact_page() -> FileResponse:
+    return FileResponse(ROOT / "static" / "contact.html")
+
+
+@app.get("/delete-account", include_in_schema=False)
+def delete_account_page() -> FileResponse:
+    return FileResponse(ROOT / "static" / "delete-account.html")
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/api/auth/register", status_code=201)
+@app.post("/api/auth/register", status_code=202)
 def register_account(
     payload: RiderRegistration,
     request: Request,
@@ -1025,39 +1341,125 @@ def register_account(
     password_hash = _hash_secret(payload.password)
     now = datetime.now(timezone.utc)
     user_id = str(uuid.uuid4())
+    code = ""
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
             db.execute(
-                "INSERT INTO rider_accounts (id, email, full_name, password_hash, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (user_id, email, full_name, password_hash, _db_timestamp(db, now)),
+                "INSERT INTO rider_accounts (id, email, full_name, password_hash, email_verified, "
+                "terms_accepted_at, terms_version, privacy_acknowledged_at, privacy_version, age_confirmed_at, created_at) "
+                "VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+                (
+                    user_id,
+                    email,
+                    full_name,
+                    password_hash,
+                    _db_timestamp(db, now),
+                    TERMS_VERSION,
+                    _db_timestamp(db, now),
+                    PRIVACY_VERSION,
+                    _db_timestamp(db, now),
+                    _db_timestamp(db, now),
+                ),
             )
         except (sqlite3.IntegrityError, psycopg.IntegrityError) as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail="An account with this email already exists") from exc
-        token = _new_session(db, user_id)
+        code = _issue_email_challenge(db, user_id, "verify_email")
         db.commit()
+    try:
+        _send_email_code(email, code, "verify_email")
+    except (OSError, smtplib.SMTPException, RuntimeError) as exc:
+        AUTH_LOGGER.exception("Could not send the account verification email")
+        raise HTTPException(status_code=503, detail="Email verification is temporarily unavailable. Try again shortly.") from exc
+    return {"verification_required": True, "email": email}
+
+
+@app.post("/api/auth/resend-verification")
+def resend_verification(payload: EmailAddressRequest, response: Response) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    email = _normalize_email(payload.email)
+    code = None
+    with _connect() as db:
+        account = db.execute(
+            "SELECT id, email_verified FROM rider_accounts WHERE email = ?",
+            (email,),
+        ).fetchone()
+        if account and not account["email_verified"]:
+            code = _issue_email_challenge(db, account["id"], "verify_email")
+            db.commit()
+    if code:
+        try:
+            _send_email_code(email, code, "verify_email")
+        except (OSError, smtplib.SMTPException, RuntimeError) as exc:
+            AUTH_LOGGER.exception("Could not resend the account verification email")
+            raise HTTPException(status_code=503, detail="Email verification is temporarily unavailable. Try again shortly.") from exc
+    return {"message": "If this account needs verification, a new code will be sent to its email address."}
+
+
+@app.post("/api/auth/verify-email")
+def verify_email(payload: EmailCodeRequest, request: Request, response: Response) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    email = _normalize_email(payload.email)
+    failure = ""
+    with _connect() as db:
+        db.execute("BEGIN" if db.postgres else "BEGIN IMMEDIATE")
+        account = db.execute(
+            "SELECT id, email, full_name, email_verified FROM rider_accounts WHERE email = ?" + _lock_clause(db),
+            (email,),
+        ).fetchone()
+        if account is None:
+            failure = "invalid"
+        elif account["email_verified"]:
+            failure = "already"
+        else:
+            result = _consume_email_challenge(db, account["id"], "verify_email", payload.code)
+            if result != "ok":
+                failure = result
+            else:
+                now = datetime.now(timezone.utc)
+                db.execute(
+                    "UPDATE rider_accounts SET email_verified = 1, email_verified_at = ? WHERE id = ?",
+                    (_db_timestamp(db, now), account["id"]),
+                )
+                token = _new_session(db, account["id"])
+        db.commit()
+    if failure:
+        if failure == "locked":
+            raise HTTPException(status_code=429, detail="Too many incorrect codes. Request a new code and try again.")
+        raise HTTPException(status_code=400, detail="The verification code is invalid or expired. Request another code.")
     _set_rider_cookie(response, request, token)
-    return {"user": {"id": user_id, "email": email, "full_name": full_name}}
+    return {"user": {"id": account["id"], "email": account["email"], "full_name": account["full_name"]}}
 
 
 @app.post("/api/auth/login")
 def login_account(payload: RiderLogin, request: Request, response: Response) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
     email = _normalize_email(payload.email)
+    key_hash = _assert_auth_not_limited("rider", request, email)
     with _connect() as db:
         account = db.execute(
-            "SELECT id, email, full_name, password_hash FROM rider_accounts WHERE email = ?",
+            "SELECT id, email, full_name, password_hash, email_verified FROM rider_accounts WHERE email = ?",
             (email,),
         ).fetchone()
         if account is None:
             _hash_secret(payload.password)
-            raise HTTPException(status_code=401, detail="Invalid email or password")
-        if not _verify_secret(payload.password, account["password_hash"]):
-            raise HTTPException(status_code=401, detail="Invalid email or password")
-        token = _new_session(db, account["id"])
-        db.commit()
+            account_valid = False
+        else:
+            account_valid = _verify_secret(payload.password, account["password_hash"])
+        if not account_valid:
+            failure = True
+        elif not account["email_verified"]:
+            pass
+        else:
+            token = _new_session(db, account["id"])
+            db.commit()
+    if not account_valid:
+        blocked = _record_auth_failure(key_hash)
+        raise HTTPException(status_code=429 if blocked else 401, detail="Invalid email or password")
+    if not account["email_verified"]:
+        raise HTTPException(status_code=403, detail="Verify your email address before signing in.")
+    _clear_auth_failures(key_hash)
     _set_rider_cookie(response, request, token)
     return {
         "user": {
@@ -1144,36 +1546,41 @@ def login_with_google(
         with _connect() as db:
             db.execute("BEGIN IMMEDIATE")
             account = db.execute(
-                "SELECT id, email, full_name, google_sub FROM rider_accounts WHERE google_sub = ?"
+                "SELECT id, email, full_name, google_sub, terms_accepted_at FROM rider_accounts WHERE google_sub = ?"
                 + _lock_clause(db),
                 (google_sub,),
             ).fetchone()
             if account is None:
                 account = db.execute(
-                    "SELECT id, email, full_name, google_sub FROM rider_accounts WHERE email = ?"
+                    "SELECT id, email, full_name, google_sub, terms_accepted_at FROM rider_accounts WHERE email = ?"
                     + _lock_clause(db),
                     (email,),
                 ).fetchone()
                 if account is not None:
                     if account["google_sub"] and account["google_sub"] != google_sub:
                         raise HTTPException(status_code=409, detail="This email is linked to a different Google account")
-                    db.execute(
-                        "UPDATE rider_accounts SET google_sub = ? WHERE id = ?",
-                        (google_sub, account["id"]),
-                    )
                 else:
+                    if not (payload.terms_accepted and payload.privacy_acknowledged and payload.age_confirmed):
+                        raise HTTPException(status_code=400, detail="Accept the Terms, acknowledge the Privacy Policy, and confirm age eligibility to create an account.")
                     user_id = str(uuid.uuid4())
                     password_hash = _hash_secret(secrets.token_urlsafe(48))
                     db.execute(
                         "INSERT INTO rider_accounts "
-                        "(id, email, full_name, password_hash, google_sub, password_set, created_at) "
-                        "VALUES (?, ?, ?, ?, ?, 0, ?)",
+                        "(id, email, full_name, password_hash, google_sub, password_set, email_verified, "
+                        "email_verified_at, terms_accepted_at, terms_version, privacy_acknowledged_at, privacy_version, age_confirmed_at, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?)",
                         (
                             user_id,
                             email,
                             full_name,
                             password_hash,
                             google_sub,
+                            _db_timestamp(db, now),
+                            _db_timestamp(db, now),
+                            TERMS_VERSION,
+                            _db_timestamp(db, now),
+                            PRIVACY_VERSION,
+                            _db_timestamp(db, now),
                             _db_timestamp(db, now),
                         ),
                     )
@@ -1182,7 +1589,31 @@ def login_with_google(
                         "email": email,
                         "full_name": full_name,
                         "google_sub": google_sub,
+                        "terms_accepted_at": now,
                     }
+            if account["terms_accepted_at"] is None and not (
+                payload.terms_accepted and payload.privacy_acknowledged and payload.age_confirmed
+            ):
+                raise HTTPException(status_code=400, detail="Accept the Terms, acknowledge the Privacy Policy, and confirm age eligibility to continue.")
+            db.execute(
+                "UPDATE rider_accounts SET google_sub = ?, email_verified = 1, "
+                "email_verified_at = COALESCE(email_verified_at, ?), "
+                "terms_accepted_at = COALESCE(terms_accepted_at, ?), "
+                "terms_version = COALESCE(terms_version, ?), "
+                "privacy_acknowledged_at = COALESCE(privacy_acknowledged_at, ?), "
+                "privacy_version = COALESCE(privacy_version, ?), age_confirmed_at = COALESCE(age_confirmed_at, ?) "
+                "WHERE id = ?",
+                (
+                    google_sub,
+                    _db_timestamp(db, now),
+                    _db_timestamp(db, now),
+                    TERMS_VERSION,
+                    _db_timestamp(db, now),
+                    PRIVACY_VERSION,
+                    _db_timestamp(db, now),
+                    account["id"],
+                ),
+            )
             token = _new_session(db, account["id"])
             db.commit()
     except (sqlite3.IntegrityError, psycopg.IntegrityError) as exc:
@@ -1254,6 +1685,90 @@ def change_password(payload: PasswordChange, user: dict[str, object] = Rider) ->
         )
         db.commit()
     return {"status": "password updated"}
+
+
+@app.post("/api/account/deletion-code")
+def send_account_deletion_code(response: Response, user: dict[str, object] = Rider) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    with _connect() as db:
+        account = db.execute(
+            "SELECT email, password_set FROM rider_accounts WHERE id = ?",
+            (user["id"],),
+        ).fetchone()
+        if account is None:
+            raise HTTPException(status_code=404, detail="Account not found")
+        if account["password_set"]:
+            raise HTTPException(status_code=409, detail="Use your current password to confirm account deletion")
+        code = _issue_email_challenge(db, user["id"], "delete_account")
+        db.commit()
+    try:
+        _send_email_code(account["email"], code, "delete_account")
+    except (OSError, smtplib.SMTPException, RuntimeError) as exc:
+        AUTH_LOGGER.exception("Could not send the account deletion verification email")
+        raise HTTPException(status_code=503, detail="Email verification is temporarily unavailable. Try again shortly.") from exc
+    return {"message": "A deletion confirmation code was sent to your verified email address."}
+
+
+@app.delete("/api/account")
+def delete_rider_account(
+    payload: AccountDeleteRequest,
+    request: Request,
+    response: Response,
+    user: dict[str, object] = Rider,
+) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    failure = ""
+    token = request.cookies.get("rider_session", "")
+    with _connect() as db:
+        db.execute("BEGIN" if db.postgres else "BEGIN IMMEDIATE")
+        account = db.execute(
+            "SELECT id, password_hash, password_set FROM rider_accounts WHERE id = ?" + _lock_clause(db),
+            (user["id"],),
+        ).fetchone()
+        if account is None:
+            failure = "missing"
+        elif account["password_set"]:
+            if not payload.current_password or not _verify_secret(payload.current_password, account["password_hash"]):
+                failure = "password"
+        else:
+            challenge_result = _consume_email_challenge(
+                db,
+                account["id"],
+                "delete_account",
+                payload.email_code or "",
+            )
+            if challenge_result != "ok":
+                failure = "code_locked" if challenge_result == "locked" else "code"
+        if not failure:
+            linked_cards = db.execute("SELECT id FROM cards WHERE user_id = ?", (account["id"],)).fetchall()
+            for linked_card in linked_cards:
+                card_id = linked_card["id"]
+                db.execute("DELETE FROM trips WHERE card_id = ?", (card_id,))
+                db.execute("DELETE FROM tap_events WHERE card_id = ?", (card_id,))
+                db.execute("DELETE FROM card_trips WHERE card_id = ?", (card_id,))
+                db.execute("DELETE FROM ledger_entries WHERE card_id = ?", (card_id,))
+                db.execute("UPDATE cards SET replaced_by_card_id = NULL WHERE replaced_by_card_id = ?", (card_id,))
+                db.execute("DELETE FROM cards WHERE id = ?", (card_id,))
+            db.execute("DELETE FROM rider_sessions WHERE user_id = ?", (account["id"],))
+            db.execute("DELETE FROM rider_accounts WHERE id = ?", (account["id"],))
+        db.commit()
+    if failure == "missing":
+        raise HTTPException(status_code=404, detail="Account not found")
+    if failure == "password":
+        raise HTTPException(status_code=401, detail="Current password is incorrect")
+    if failure == "code_locked":
+        raise HTTPException(status_code=429, detail="Too many incorrect codes. Request a new code and try again.")
+    if failure == "code":
+        raise HTTPException(status_code=400, detail="The deletion code is invalid or expired. Request another code.")
+    response.delete_cookie(
+        "rider_session",
+        path="/",
+        httponly=True,
+        secure=request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https",
+        samesite="lax",
+    )
+    return {"status": "account and linked data deleted"}
 
 
 @app.get("/api/operator/cards", dependencies=[Operator])
@@ -1698,25 +2213,29 @@ def reset_agent_pin(agent_id: str, payload: AgentPinReset) -> dict[str, str]:
 
 
 @app.post("/agents/login")
-def agent_login(payload: AgentLoginRequest) -> dict[str, object]:
+def agent_login(payload: AgentLoginRequest, request: Request) -> dict[str, object]:
     agent_id = payload.agent_id.strip()
+    key_hash = _assert_auth_not_limited("agent", request, agent_id)
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(hours=AGENT_SESSION_HOURS)
     with _connect() as db:
         agent = _agent_row(db, agent_id)
-        if (
-            agent is None
-            or not agent["is_active"]
-            or not agent["pin_hash"]
-            or not _verify_secret(payload.pin, agent["pin_hash"])
-        ):
-            raise HTTPException(status_code=401, detail="Invalid agent ID or PIN")
-        token = secrets.token_urlsafe(32)
-        db.execute(
-            "INSERT INTO agent_sessions (token_hash, agent_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
-            (_hash_session_token(token), agent_id, _db_timestamp(db, expires_at), _db_timestamp(db, now)),
-        )
-        db.commit()
+        pin_valid = _verify_secret(payload.pin, agent["pin_hash"] if agent and agent["pin_hash"] else DUMMY_LOGIN_HASH)
+        if agent is None or not agent["is_active"] or not agent["pin_hash"] or not pin_valid:
+            valid_agent = False
+        else:
+            valid_agent = True
+        if valid_agent:
+            token = secrets.token_urlsafe(32)
+            db.execute(
+                "INSERT INTO agent_sessions (token_hash, agent_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+                (_hash_session_token(token), agent_id, _db_timestamp(db, expires_at), _db_timestamp(db, now)),
+            )
+            db.commit()
+    if not valid_agent:
+        blocked = _record_auth_failure(key_hash)
+        raise HTTPException(status_code=429 if blocked else 401, detail="Invalid agent ID or PIN")
+    _clear_auth_failures(key_hash)
     return {
         "access_token": token,
         "agent_id": agent["agent_id"],
@@ -1954,23 +2473,12 @@ def offline_rider_roster(response: Response) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
     with _connect() as db:
         rows = db.execute(
-            "SELECT c.id, c.card_number, c.balance_cents, "
-            "COALESCE(a.full_name, c.legacy_owner_name) AS full_name "
-            "FROM cards c LEFT JOIN rider_accounts a ON a.id = c.user_id "
-            "WHERE c.status = 'active' ORDER BY c.id"
+            "SELECT id FROM cards WHERE status = 'active' ORDER BY id"
         ).fetchall()
     return {
         "downloaded_at": datetime.now(timezone.utc).isoformat(),
         "base_fare": f"{BASE_FARE_PHP:.2f}",
-        "riders": [
-            {
-                "full_name": row["full_name"] or "Unclaimed card",
-                "card_uid": row["id"],
-                "card_number": row["card_number"],
-                "balance": _cents_to_money(row["balance_cents"]),
-            }
-            for row in rows
-        ],
+        "riders": [{"card_uid": row["id"]} for row in rows],
     }
 
 
@@ -2147,8 +2655,8 @@ def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
                     card_id,
                     bus_id,
                     bus_trip_id,
-                    event.lat,
-                    event.lng,
+                    None,
+                    None,
                     location["city"],
                     location["barangay"],
                     location["purok"],
@@ -2226,14 +2734,13 @@ def sync_tap_events(batch: TapBatch | list[TapEvent]) -> dict[str, object]:
             new_balance = card["balance_cents"] - fare_cents
             origin_location = open_trip["origin_location"] or UNKNOWN_LOCATION_NAME
             trip_updated = db.execute(
-                "UPDATE trips SET tap_off_event_id = ?, dest_lat = ?, dest_lng = ?, "
+                "UPDATE trips SET tap_off_event_id = ?, origin_lat = NULL, origin_lng = NULL, "
+                "dest_lat = NULL, dest_lng = NULL, "
                 "dest_city = ?, dest_barangay = ?, dest_purok = ?, dest_location = ?, "
                 "distance_km = ?, fare_amount = ?, status = 'closed', ended_at = ? "
                 "WHERE trip_id = ? AND status = 'open'",
                 (
                     event_id,
-                    event.lat,
-                    event.lng,
                     location["city"],
                     location["barangay"],
                     location["purok"],
@@ -2297,7 +2804,8 @@ def close_bus_trip(payload: CloseTripRequest) -> dict[str, object]:
             if card is None:
                 raise HTTPException(status_code=409, detail="Passenger card for open trip no longer exists")
             changed = db.execute(
-                "UPDATE trips SET status = 'missed_tap_off', fare_amount = ?, ended_at = ? "
+                "UPDATE trips SET status = 'missed_tap_off', fare_amount = ?, ended_at = ?, "
+                "origin_lat = NULL, origin_lng = NULL, dest_lat = NULL, dest_lng = NULL "
                 "WHERE trip_id = ? AND status = 'open'",
                 (
                     MAX_ROUTE_FARE_PHP if db.postgres else str(MAX_ROUTE_FARE_PHP),
@@ -2471,6 +2979,10 @@ def operator_branding() -> dict[str, str]:
         "operator_name": OPERATOR_NAME,
         "support_contact": OPERATOR_SUPPORT_CONTACT,
         "app_mode": APP_MODE,
+        "base_fare": f"{BASE_FARE_PHP:.2f}",
+        "base_distance_km": f"{BASE_DISTANCE_KM:.2f}",
+        "per_km_rate": f"{PER_KM_RATE_PHP:.2f}",
+        "max_fare": f"{MAX_ROUTE_FARE_PHP:.2f}",
     }
 
 
