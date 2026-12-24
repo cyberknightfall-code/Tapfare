@@ -637,6 +637,32 @@ body.agent-mode main{width:min(620px,100%);padding:30px 20px 48px}
 .consent-check input{flex:none;width:17px;min-height:17px;height:17px;margin:1px 0 0;accent-color:var(--green)}
 .consent-check a{font-weight:750}
 .google-consents{width:100%;margin-top:12px;text-align:left}
+.google-auth-panel{flex-direction:column;gap:10px;padding:14px;text-align:center}
+.google-auth-panel .google-auth-note{margin:0}
+.consent-review-link{padding:3px 0;border:0;background:none;color:var(--green);font-size:12px;font-weight:750;text-decoration:underline;text-underline-offset:3px}
+.consent-dialog{width:min(480px,calc(100% - 28px));max-width:none;max-height:calc(100vh - 28px);max-height:calc(100dvh - 28px);margin:auto;padding:0;overflow:auto;overscroll-behavior:contain;border:1px solid #d8e7dc;border-radius:22px;background:#fff;color:var(--ink);box-shadow:var(--shadow-lg);text-align:left}
+.consent-dialog::backdrop{background:rgba(12,35,24,.58);backdrop-filter:blur(2px)}
+html:has(.consent-dialog[open]){overflow:hidden}
+.consent-dialog-content{display:grid;gap:16px;padding:24px}
+.consent-dialog-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.consent-dialog-header .eyebrow{margin:0 0 5px}
+.consent-dialog-header h2{margin:0;font-size:clamp(21px,5vw,26px);letter-spacing:-.7px;line-height:1.2}
+.consent-close{display:grid;place-items:center;flex:none;width:36px;height:36px;border:1px solid var(--line);border-radius:50%;background:#f4f8f5;color:#365441;font-size:24px;line-height:1}
+.consent-close:hover{background:#e8f5eb}
+.consent-dialog-description{margin:0;color:#52665a;font-size:14px;line-height:1.5}
+.consent-dialog-choices{display:grid;gap:9px;min-width:0;margin:0;padding:0;border:0}
+.consent-dialog .consent-check{align-items:flex-start;gap:12px;padding:13px;border:1px solid #dce8df;border-radius:13px;background:#f6faf7;color:#263b2e;font-size:14px;font-weight:550;line-height:1.5;cursor:pointer}
+.consent-dialog .consent-check:has(input:checked){border-color:#69a985;background:#eaf6ed}
+.consent-dialog .consent-check input{width:20px;height:20px;min-height:20px;margin:1px 0 0;padding:0;box-shadow:none}
+.consent-dialog .consent-check a{color:#086b49;text-decoration:underline;text-underline-offset:2px}
+.consent-dialog-actions{display:flex;justify-content:flex-end;gap:9px}
+.consent-dialog-actions .button{min-height:44px}
+.consent-dialog .visually-hidden{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:480px){
+  .consent-dialog-content{padding:18px;gap:13px}
+  .consent-dialog-actions{flex-wrap:wrap}
+  .consent-dialog-actions .button{flex:1;white-space:normal}
+}
 .rider-verify-panel{display:grid;gap:10px;padding:20px 24px 24px;border-top:1px solid var(--line);background:#fff}
 .rider-verify-panel h3,.rider-verify-panel p{margin:0}
 .rider-verify-panel .form-card{gap:12px}

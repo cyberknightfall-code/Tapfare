@@ -7,7 +7,7 @@
   <title>TAP Fare</title>
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=45">
+  <link rel="stylesheet" href="/static/styles.css?v=47">
 </head>
 <body>
   <header class="topbar">
@@ -37,12 +37,23 @@
         <div class="rider-auth-card">
           <div id="google-auth-panel" class="google-auth-panel" hidden>
             <p class="muted google-auth-note">Google sign-in loads only after you allow the optional Google service in cookie preferences.</p>
-            <fieldset class="auth-consents google-consents">
-              <legend>Google account setup</legend>
-              <label class="consent-check"><input id="google-terms-accepted" type="checkbox"> I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a>.</label>
-              <label class="consent-check"><input id="google-privacy-acknowledged" type="checkbox"> I have read the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</label>
-              <label class="consent-check"><input id="google-age-confirmed" type="checkbox"> I am at least 13 years old. If I am under 18, my parent or legal guardian has consented to my registration and use of stored-value cards.</label>
-            </fieldset>
+            <button id="google-review-consents" class="consent-review-link" type="button">Review signup consent for Google</button>
+            <dialog id="google-consent-dialog" class="consent-dialog" aria-labelledby="google-consent-title" aria-describedby="google-consent-description">
+              <form method="dialog" class="consent-dialog-content">
+                <div class="consent-dialog-header">
+                  <div><p class="eyebrow">ACCOUNT SETUP</p><h2 id="google-consent-title">Review signup details</h2></div>
+                  <button class="consent-close" type="button" data-consent-close aria-label="Close signup details">×</button>
+                </div>
+                <p id="google-consent-description" class="consent-dialog-description">If you are creating an account with Google, review and confirm each item first.</p>
+                <fieldset class="consent-dialog-choices">
+                  <legend class="visually-hidden">Signup acknowledgements</legend>
+                  <label class="consent-check"><input id="google-terms-accepted" type="checkbox" required><span>I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a>.</span></label>
+                  <label class="consent-check"><input id="google-privacy-acknowledged" type="checkbox" required><span>I have read the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
+                  <label class="consent-check"><input id="google-age-confirmed" type="checkbox" required><span>I am at least 13 years old. If I am under 18, my parent or legal guardian has consented to my registration and use of stored-value cards.</span></label>
+                </fieldset>
+                <div class="consent-dialog-actions"><button class="button secondary" type="button" data-consent-close>Cancel</button><button class="button" type="submit" value="accept">Confirm choices</button></div>
+              </form>
+            </dialog>
             <div id="google-signin-button"></div>
             <p id="google-auth-message" class="muted" role="status"></p>
           </div>
@@ -64,13 +75,23 @@
                   </button>
                 </span>
               </div>
-              <fieldset class="auth-consents">
-                <legend>Before creating your account</legend>
-                <label class="consent-check"><input name="terms_accepted" type="checkbox" required> I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>.</label>
-                <label class="consent-check"><input name="privacy_acknowledged" type="checkbox" required> I have read the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</label>
-                <label class="consent-check"><input name="age_confirmed" type="checkbox" required> I am at least 13 years old. If I am under 18, my parent or legal guardian has consented to my registration and use of stored-value cards.</label>
-              </fieldset>
-              <button class="button rider-submit" type="submit">Create account <span aria-hidden="true">→</span></button>
+              <button id="rider-review-consents" class="button rider-submit" type="submit">Create account <span aria-hidden="true">→</span></button>
+              <dialog id="rider-consent-dialog" class="consent-dialog" aria-labelledby="rider-consent-title" aria-describedby="rider-consent-description">
+                <div class="consent-dialog-content">
+                  <div class="consent-dialog-header">
+                    <div><p class="eyebrow">ACCOUNT SETUP</p><h2 id="rider-consent-title">Review signup details</h2></div>
+                    <button class="consent-close" type="button" data-consent-close aria-label="Close signup details">×</button>
+                  </div>
+                  <p id="rider-consent-description" class="consent-dialog-description">Confirm each item to finish creating your TAP Fare account.</p>
+                  <fieldset class="consent-dialog-choices">
+                    <legend class="visually-hidden">Signup acknowledgements</legend>
+                    <label class="consent-check"><input name="terms_accepted" type="checkbox" required disabled><span>I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a>.</span></label>
+                    <label class="consent-check"><input name="privacy_acknowledged" type="checkbox" required disabled><span>I have read the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
+                    <label class="consent-check"><input name="age_confirmed" type="checkbox" required disabled><span>I am at least 13 years old. If I am under 18, my parent or legal guardian has consented to my registration and use of stored-value cards.</span></label>
+                  </fieldset>
+                  <div class="consent-dialog-actions"><button class="button secondary" type="button" data-consent-close>Back</button><button class="button" type="submit">Agree and create account</button></div>
+                </div>
+              </dialog>
             </form>
             <form id="rider-login-form" class="form-card login-card" role="tabpanel" aria-labelledby="rider-login-tab">
               <div class="rider-field"><label for="rider-login-email">Email</label><input id="rider-login-email" name="email" type="email" required maxlength="254" autocomplete="username" placeholder="your.name@example.com"></div>
@@ -434,6 +455,6 @@
     <p>SKILLPASS · Purok 2, Taripe Drive, Mangagoy, Bislig City, Surigao del Sur, Philippines · Support: <a href="mailto:jimrudrojas060060@gmail.com">jimrudrojas060060@gmail.com</a></p>
     <small>TAP Fare · DESFire taps require the companion NFC reader.</small>
   </footer>
-  <script src="/static/app.js?v=46"></script>
+  <script src="/static/app.js?v=47"></script>
 </body>
 </html>

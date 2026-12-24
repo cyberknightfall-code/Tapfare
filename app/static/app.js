@@ -1086,6 +1086,7 @@ function disableGoogleSignIn() {
   $("#google-terms-accepted").checked = false;
   $("#google-privacy-acknowledged").checked = false;
   $("#google-age-confirmed").checked = false;
+  $("#google-review-consents").textContent = "Review signup consent for Google";
 }
 
 async function restoreStaffOnLogin(key, status, button) {
@@ -1158,9 +1159,50 @@ $("#staff-sign-out").addEventListener("click", async () => {
   window.location.hash = "rider-portal";
 });
 
+const riderConsentDialog = $("#rider-consent-dialog");
+const googleConsentDialog = $("#google-consent-dialog");
+let googleConsentPrevious = [];
+
+for (const dialog of [riderConsentDialog, googleConsentDialog]) {
+  dialog.querySelectorAll("[data-consent-close]").forEach((button) => {
+    button.addEventListener("click", () => dialog.close());
+  });
+}
+
+riderConsentDialog.addEventListener("close", () => {
+  riderConsentDialog.querySelectorAll('input[type="checkbox"]').forEach((input) => {
+    input.checked = false;
+    input.disabled = true;
+  });
+});
+
+$("#google-review-consents").addEventListener("click", () => {
+  googleConsentPrevious = Array.from(googleConsentDialog.querySelectorAll('input[type="checkbox"]'), (input) => input.checked);
+  googleConsentDialog.returnValue = "";
+  googleConsentDialog.showModal();
+});
+
+googleConsentDialog.addEventListener("close", () => {
+  const choices = googleConsentDialog.querySelectorAll('input[type="checkbox"]');
+  if (googleConsentDialog.returnValue !== "accept") {
+    choices.forEach((input, index) => { input.checked = Boolean(googleConsentPrevious[index]); });
+  }
+  $("#google-review-consents").textContent = Array.from(choices).every((input) => input.checked)
+    ? "Signup consent confirmed · Review"
+    : "Review signup consent for Google";
+});
+
 $("#rider-register-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const formElement = event.currentTarget;
+  if (!riderConsentDialog.open) {
+    riderConsentDialog.querySelectorAll('input[type="checkbox"]').forEach((input) => {
+      input.checked = false;
+      input.disabled = false;
+    });
+    riderConsentDialog.showModal();
+    return;
+  }
   const formData = new FormData(formElement);
   const payload = {
     email: String(formData.get("email") || "").trim(),
@@ -1170,6 +1212,7 @@ $("#rider-register-form").addEventListener("submit", async (event) => {
     privacy_acknowledged: formElement.elements.privacy_acknowledged.checked,
     age_confirmed: formElement.elements.age_confirmed.checked
   };
+  riderConsentDialog.close();
   try {
     await request("/api/auth/register", { method: "POST", body: JSON.stringify(payload) });
     formElement.reset();
