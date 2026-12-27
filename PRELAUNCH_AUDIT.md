@@ -61,7 +61,7 @@ This report describes the repository after the security, policy, and account-del
 
 ## Play Store readiness
 
-The app is **not ready to upload to Google Play yet**. It is currently a FastAPI web/PWA app. The release needs a verified Android wrapper (for example, a Trusted Web Activity), Android package ID, signing key, built App Bundle, device testing, store listing, and final privacy/Data safety review. Confirm current Play target API requirements and all wrapper SDKs as part of release preparation.
+The repository includes an Android Trusted Web Activity project targeting API 36 and draft store artwork. The app is **not published or ready for production release**. Confirm the proposed package ID, complete the signed bundle and website association, test the installed build, and finish Play Console declarations and final privacy/Data safety review. See [the Android release checklist](PLAY_STORE_RELEASE.md).
 
 Policy references: [account deletion](https://support.google.com/googleplay/android-developer/answer/13327111?hl=en), [User Data policy](https://support.google.com/googleplay/android-developer/answer/10144311), [Data safety](https://support.google.com/googleplay/android-developer/answer/10787469), [target API levels](https://support.google.com/googleplay/android-developer/answer/11926878), and [Trusted Web Activities](https://developer.android.com/develop/ui/views/layout/webapps/trusted-web-activities).
 

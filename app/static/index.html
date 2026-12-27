@@ -5,15 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#171c1e">
   <title>TAP Fare</title>
-  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
+  <link rel="icon" type="image/x-icon" href="/static/favicon.ico?v=2">
+  <link rel="apple-touch-icon" href="/static/icon-192.png?v=2">
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="stylesheet" href="/static/styles.css?v=48">
-  <link rel="stylesheet" href="/static/wallet-design.css?v=49">
+  <link rel="stylesheet" href="/static/wallet-design.css?v=50">
   <link rel="stylesheet" href="/static/transit-map.css?v=2">
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/">TAP<span>FARE</span></a>
+    <a class="brand" href="/"><img class="brand-logo" src="/static/icon-192.png?v=2" alt="" width="32" height="32">TAP<span>FARE</span></a>
     <nav aria-label="Main navigation">
       <a href="#rider-portal">Passenger / Rider</a>
       <span id="staff-nav" hidden><a href="#cashier">Cashier</a><a href="#driver">Driver</a><a href="#admin">Operator</a></span>
@@ -24,7 +25,7 @@
   <main>
     <section id="public-hero" class="hero wallet-hero">
       <a class="rider-brand" href="/" aria-label="TAP Fare home">
-        <span class="rider-brand-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="4" y="3" width="16" height="15" rx="3"></rect><path d="M4 11h16M8 18v2M16 18v2"></path><circle cx="8.5" cy="14.5" r="1"></circle><circle cx="15.5" cy="14.5" r="1"></circle></svg></span>
+        <span class="rider-brand-icon" aria-hidden="true"><img src="/static/icon-192.png?v=2" alt=""></span>
         <span>TAP <b>FARE</b></span>
       </a>
       <div class="hero-pass-art" aria-hidden="true">
@@ -264,7 +265,7 @@
           </section>
         </div>
         <nav id="rider-bottom-nav" class="rider-bottom-nav" aria-label="Rider navigation">
-          <a class="wallet-nav-brand" href="/" aria-label="TAP Fare home"><span class="wallet-nav-mark" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="4" y="3" width="16" height="18" rx="4"></rect><path d="M4 11h16M8 18v2M16 18v2"></path><circle cx="8.5" cy="14.5" r="1"></circle><circle cx="15.5" cy="14.5" r="1"></circle></svg></span><span>TAP <b>FARE</b></span></a>
+          <a class="wallet-nav-brand" href="/" aria-label="TAP Fare home"><span class="wallet-nav-mark" aria-hidden="true"><img src="/static/icon-192.png?v=2" alt=""></span><span>TAP <b>FARE</b></span></a>
           <span class="wallet-nav-label">WALLET</span>
           <a href="#" data-rider-tab="home" aria-label="Home" aria-current="page"><span aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 12 3l9 8"></path><path d="M5 9.7V21h5v-6h4v6h5V9.7"></path></svg></span><small>Home</small></a>
           <a href="#" data-rider-tab="card" aria-label="My Card"><span aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M3 10h18"></path><path d="M7 14.5h.01M10.5 14.5h.01M14 14.5h.01M17.5 14.5h.01"></path></svg></span><small>My Card</small></a>
@@ -289,7 +290,7 @@
     <section id="staff-tools" hidden>
       <div class="staff-portal-layout">
         <aside class="staff-sidebar">
-          <a class="staff-brand" href="/staff">TAP<span>FARE</span><small>OPERATIONS</small></a>
+          <a class="staff-brand" href="/staff"><img class="brand-logo" src="/static/icon-192.png?v=2" alt="" width="32" height="32">TAP<span>FARE</span><small>OPERATIONS</small></a>
           <p class="staff-nav-label">WORKSPACE</p>
           <nav class="staff-subnav" aria-label="Staff tools">
             <button type="button" data-staff-section="admin"><span aria-hidden="true">▦</span>Overview</button>
@@ -508,7 +509,7 @@
     <p>SKILLPASS · Purok 2, Taripe Drive, Mangagoy, Bislig City, Surigao del Sur, Philippines · Support: <a href="mailto:jimrudrojas060060@gmail.com">jimrudrojas060060@gmail.com</a></p>
     <small>TAP Fare · DESFire taps require the companion NFC reader.</small>
   </footer>
-  <script src="/static/app.js?v=48"></script>
+  <script src="/static/app.js?v=49"></script>
   <script src="/static/transit-map.js?v=2"></script>
 </body>
 </html>

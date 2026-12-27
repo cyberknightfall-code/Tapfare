@@ -323,7 +323,7 @@ function formatClaimCode(value) {
 }
 
 const CARD_CHIP_LABEL = "MF3D43 (DESFire EV3)";
-const ICON_BUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17V6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5V17"></path><path d="M3 17h18"></path><path d="M7.5 8h9"></path><path d="M7.5 17v2.5M16.5 17v2.5"></path><circle cx="8" cy="13" r="1"></circle><circle cx="16" cy="13" r="1"></circle></svg>';
+const ICON_BUS = '<img class="tapcard-logo" src="/static/icon-192.png?v=2" alt="" aria-hidden="true">';
 const ICON_NFC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 1.42a16 16 0 0 1 0 21.16"></path><path d="M11.45 5a11 11 0 0 1 0 14.08"></path><path d="M7.89 8.53a6 6 0 0 1 0 6.95"></path></svg>';
 
 function cardFrontMarkup(cardNumber) {

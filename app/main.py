@@ -1319,6 +1319,11 @@ def _lock_clause(db: DatabaseConnection) -> str:
     return " FOR UPDATE" if db.postgres else ""
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> FileResponse:
+    return FileResponse(ROOT / "static" / "favicon.ico", media_type="image/x-icon")
+
+
 @app.get("/", include_in_schema=False)
 def home() -> FileResponse:
     return FileResponse(ROOT / "static" / "index.html")

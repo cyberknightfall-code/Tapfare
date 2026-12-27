@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="tap_background">#171C1E</color>
+    <style name="Theme.TapFare" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/tap_background</item>
+        <item name="android:statusBarColor">@color/tap_background</item>
+        <item name="android:navigationBarColor">@color/tap_background</item>
+    </style>
+</resources>
