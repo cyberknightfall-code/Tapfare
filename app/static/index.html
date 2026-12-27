@@ -9,6 +9,7 @@
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="stylesheet" href="/static/styles.css?v=48">
   <link rel="stylesheet" href="/static/wallet-design.css?v=49">
+  <link rel="stylesheet" href="/static/transit-map.css?v=1">
 </head>
 <body>
   <header class="topbar">
@@ -205,6 +206,21 @@
             </div>
           </section>
 
+          <section class="rider-view transit-map-view" data-rider-view="map" hidden aria-labelledby="transit-map-title">
+            <div class="transit-map-heading">
+              <div><p class="eyebrow">LIVE TRANSIT</p><h2 id="transit-map-title">Bus map</h2><p class="muted">See active buses and registered stops.</p></div>
+              <label>Route<select id="transit-route-filter"><option value="">All routes</option></select></label>
+            </div>
+            <div id="transit-map-canvas" class="transit-map-canvas" aria-label="Map of live buses and stops"></div>
+            <p id="transit-map-status" class="transit-map-status" role="status">Loading bus locations…</p>
+            <div id="transit-bus-list" class="transit-bus-list" aria-label="Live buses"></div>
+            <details class="transit-stop-manager">
+              <summary>Route stops</summary>
+              <div id="transit-rider-stops" class="transit-stop-list"></div>
+            </details>
+            <p class="transit-map-note">Map tiles are provided by OpenStreetMap. For lost belongings, note the bus number and contact support.</p>
+          </section>
+
           <section class="rider-view" data-rider-view="profile" hidden>
             <div class="rider-profile-card">
               <span class="rider-profile-avatar" aria-hidden="true"><span id="rider-profile-initial">?</span></span>
@@ -247,6 +263,7 @@
           <a href="#" data-rider-tab="home" aria-label="Home" aria-current="page"><span aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 12 3l9 8"></path><path d="M5 9.7V21h5v-6h4v6h5V9.7"></path></svg></span><small>Home</small></a>
           <a href="#" data-rider-tab="card" aria-label="My Card"><span aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M3 10h18"></path><path d="M7 14.5h.01M10.5 14.5h.01M14 14.5h.01M17.5 14.5h.01"></path></svg></span><small>My Card</small></a>
           <a href="#" data-rider-tab="activity" aria-label="Activity"><span aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3.2 1.9"></path></svg></span><small>Activity</small></a>
+          <a href="#" data-rider-tab="map" aria-label="Live bus map"><span aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"></path></svg></span><small>Map</small></a>
           <a href="#" data-rider-tab="profile" aria-label="Profile"><span aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"></circle><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"></path></svg></span><small>Profile</small></a>
           <a class="wallet-nav-help" href="/contact">Help &amp; support <span aria-hidden="true">↗</span></a>
         </nav>
@@ -383,6 +400,10 @@
           </div>
         </div>
 
+        <div class="transit-share-controls">
+          <button id="transit-share-toggle" class="button secondary" type="button" aria-pressed="false">Share live bus location</button>
+          <p id="transit-share-status" class="muted" role="status">Location is not being shared with riders.</p>
+        </div>
         <div class="driver-app">
           <header class="driver-status">
             <div class="driver-status-main">
@@ -434,6 +455,21 @@
           <article class="admin-metric"><span class="metric-icon violet">▣</span><div><span>Active cards</span><strong id="stat-cards">—</strong></div><small>Currently active</small></article>
         </div>
 
+        <details id="transit-stop-manager" class="dashboard-card transit-stop-manager">
+          <summary>Manage route stops</summary>
+          <p class="muted">Add the actual boarding stops for each registered route. Use decimal latitude and longitude.</p>
+          <form id="transit-stop-form" class="transit-stop-form">
+            <label>Route<select name="route_name" required><option value="">Choose a route</option></select></label>
+            <label>Stop name<input name="name" maxlength="120" required></label>
+            <label>Latitude<input name="lat" type="number" min="-90" max="90" step="any" required></label>
+            <label>Longitude<input name="lng" type="number" min="-180" max="180" step="any" required></label>
+            <label>Stop order<input name="stop_order" type="number" min="0" max="10000" value="0" required></label>
+            <button class="button" type="submit">Add stop</button>
+          </form>
+          <p id="transit-stop-status" class="muted" role="status"></p>
+          <div id="transit-stop-list" class="transit-stop-list"></div>
+        </details>
+
         <div class="admin-insights">
           <article class="dashboard-card route-performance">
             <div class="dashboard-card-heading"><div><h3>Route performance</h3><p>Fare totals by vehicle for today</p></div><span id="admin-date" class="date-badge"></span></div>
@@ -466,6 +502,7 @@
     <p>SKILLPASS · Purok 2, Taripe Drive, Mangagoy, Bislig City, Surigao del Sur, Philippines · Support: <a href="mailto:jimrudrojas060060@gmail.com">jimrudrojas060060@gmail.com</a></p>
     <small>TAP Fare · DESFire taps require the companion NFC reader.</small>
   </footer>
-  <script src="/static/app.js?v=47"></script>
+  <script src="/static/app.js?v=48"></script>
+  <script src="/static/transit-map.js?v=1"></script>
 </body>
 </html>

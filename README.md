@@ -85,6 +85,15 @@ The app creates the account/card/session/ledger schema and migrates legacy local
 
 Fares use straight-line Haversine distance between the tap-on and tap-off GPS coordinates, not road-network distance. If either location is unavailable, the base fare applies. Tune the five fare environment variables for the operator's policy before deployment.
 
+## Live rider map
+
+1. In the staff dashboard, add vehicles and open **Overview → Manage route stops**. Enter the actual stop names, decimal latitude/longitude and stop order for each route.
+2. On the driver's device, open **Driver scanner**, select the bus, and choose **Share live bus location**. Allow location access and keep the driver page open on HTTPS with an internet connection.
+3. Riders can open **Map** in the wallet to see bus markers and registered stops. The map requests updates every 10 seconds and smoothly moves markers between received positions. Locations older than 90 seconds disappear.
+4. Drivers can stop sharing from the same screen. Switching buses, ending the trip, signing out, or leaving the driver section also stops sharing. Riders can use **Report lost item** on a listed bus to email support with its number and route.
+
+Mobile browsers may suspend GPS updates in the background. A permanently installed validator needs a native background location service for reliable all-day tracking. The map uses locally bundled Leaflet 1.9.4 and requests tiles from OpenStreetMap when opened. Review the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/) and arrange a suitable tile provider for production traffic.
+
 ## Important limitations before a live rollout
 
 - SQLite is for a single-instance pilot. Use PostgreSQL and a managed migration strategy before running multiple app instances.

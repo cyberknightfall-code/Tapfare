@@ -73,7 +73,7 @@ let inventoryOffset = 0;
 let agents = [];
 let operatorBranding = { operator_name: "Bus Operator", support_contact: "", app_mode: "sandbox" };
 const INVENTORY_PAGE_SIZE = 20;
-const RIDER_VIEWS = ["home", "card", "activity", "profile"];
+const RIDER_VIEWS = ["home", "card", "activity", "map", "profile"];
 const RIDER_ACTIVITY_PAGE = 20;
 let activeRiderView = new URLSearchParams(window.location.search).get("manage") === "delete-account" ? "profile" : "home";
 let riderAccount = null;
@@ -100,6 +100,7 @@ function showRiderView(name, options = {}) {
   if (options.openClaim) $("#claim-card-disclosure").open = true;
   if (view === "activity") void loadRiderActivity();
   if (view === "profile") renderRiderProfile();
+  window.TapTransit?.setVisible(view === "map");
   if (!options.silent) window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -694,6 +695,7 @@ async function submitAgentPin(formElement) {
 function showStaffSection(sectionId) {
   const validSections = ["cashier", "driver", "admin"];
   const activeSection = validSections.includes(sectionId) ? sectionId : "admin";
+  if (activeSection !== "driver") void window.TapTransit?.stopSharing();
   validSections.forEach((id) => {
     const section = document.getElementById(id);
     if (section) section.classList.toggle("staff-section-hidden", id !== activeSection);
@@ -719,6 +721,7 @@ async function loadVehicles() {
   vehicles = await request("/api/vehicles", {}, true);
   storage.set("tap-vehicles", vehicles);
   renderVehicleOptions();
+  window.TapTransit?.refreshRoutes();
 }
 
 function renderVehicleOptions() {
@@ -805,6 +808,7 @@ async function finishActiveTrip(nextBusId = activeBusId) {
       method: "POST",
       body: JSON.stringify({ bus_id: endedBusId, trip_id: endedTripId })
     }, true);
+    await window.TapTransit?.stopSharing();
     const prefix = `${endedBusId}|${endedTripId}|`;
     Object.keys(openTapRides).forEach((key) => {
       if (key.startsWith(prefix)) delete openTapRides[key];
@@ -1140,6 +1144,7 @@ $("#staff-login-form").addEventListener("submit", async (event) => {
 });
 
 $("#staff-sign-out").addEventListener("click", async () => {
+  await window.TapTransit?.stopSharing();
   if (gpsWatchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(gpsWatchId);
   gpsWatchId = null;
   latestGps = null;

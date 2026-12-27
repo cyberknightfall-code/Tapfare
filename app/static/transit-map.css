@@ -1,0 +1,75 @@
+.transit-map-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.transit-map-heading h2 { margin: 4px 0; }
+.transit-map-heading p { margin-bottom: 0; }
+.transit-map-heading label { min-width: 160px; }
+.transit-map-canvas {
+  position: relative;
+  isolation: isolate;
+  height: clamp(300px, 52vh, 580px);
+  border: 1px solid #40534a;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #29352f;
+}
+.transit-map-canvas .leaflet-control-attribution { font-size: 10px; }
+.transit-map-canvas .leaflet-popup-content-wrapper,
+.transit-map-canvas .leaflet-popup-tip { background: #20272a; color: #edf4ef; }
+.transit-map-canvas .leaflet-popup-content { margin: 12px 16px; }
+.transit-map-canvas .leaflet-popup-close-button { color: #b8c9bf; }
+.leaflet-div-icon.transit-bus-pin, .leaflet-div-icon.transit-stop-pin { background: transparent; border: 0; }
+.transit-bus-pin > span {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 2px solid #e5fff0;
+  border-radius: 13px;
+  background: #087653;
+  color: white;
+  box-shadow: 0 3px 9px #10291f70;
+}
+.transit-bus-pin svg { width: 23px; height: 23px; }
+.transit-stop-pin > span {
+  display: block;
+  width: 15px;
+  height: 15px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: #3367a6;
+  box-shadow: 0 1px 5px #10291f80;
+}
+.transit-map-status, .transit-map-note { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 12px 0; }
+.transit-bus-list, .transit-stop-list { display: grid; gap: 8px; }
+.transit-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+}
+.transit-list-row > div { display: grid; gap: 3px; }
+.transit-list-row small { color: var(--muted); }
+.transit-list-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.transit-list-actions .button, .transit-list-row > button { min-height: 36px; padding: 7px 11px; }
+.transit-share-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 auto 14px; max-width: 520px; }
+.transit-share-controls p { margin: 0; flex: 1; min-width: 150px; }
+.transit-stop-manager summary { cursor: pointer; font-weight: 750; }
+.transit-stop-manager > p { margin: 12px 0; }
+.transit-stop-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); align-items: end; gap: 10px; margin: 12px 0; }
+.transit-stop-form .button { min-height: 44px; }
+@media (max-width: 600px) {
+  .transit-map-heading { align-items: stretch; flex-direction: column; gap: 10px; }
+  .transit-map-canvas { height: 390px; }
+  .transit-map-view { min-width: 0; }
+  body.rider-mode .rider-bottom-nav [data-rider-tab] { min-width: 0; }
+}

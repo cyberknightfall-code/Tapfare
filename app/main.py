@@ -443,6 +443,20 @@ def _init_db() -> None:
                 route_name TEXT NOT NULL,
                 flat_fare_cents INTEGER NOT NULL CHECK (flat_fare_cents > 0)
             );
+            CREATE TABLE IF NOT EXISTS transit_live_positions (
+                bus_id TEXT PRIMARY KEY REFERENCES vehicles(plate_number) ON DELETE CASCADE,
+                lat DOUBLE PRECISION NOT NULL,
+                lng DOUBLE PRECISION NOT NULL,
+                updated_at BIGINT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS transit_route_stops (
+                id TEXT PRIMARY KEY,
+                route_name TEXT NOT NULL,
+                name TEXT NOT NULL,
+                lat DOUBLE PRECISION NOT NULL,
+                lng DOUBLE PRECISION NOT NULL,
+                stop_order INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS legacy_trips (
                 id TEXT PRIMARY KEY,
                 rider_id TEXT NOT NULL REFERENCES riders(id),
@@ -943,6 +957,24 @@ class VehicleCreate(BaseModel):
     plate_number: str = Field(min_length=1, max_length=20)
     route_name: str = Field(min_length=1, max_length=120)
     flat_fare: Decimal = Field(gt=0)
+
+
+class TransitPosition(BaseModel):
+    bus_id: str = Field(min_length=1, max_length=40)
+    lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    lng: float = Field(ge=-180, le=180, allow_inf_nan=False)
+
+
+class TransitBus(BaseModel):
+    bus_id: str = Field(min_length=1, max_length=40)
+
+
+class TransitStop(BaseModel):
+    route_name: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=120)
+    lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    lng: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    stop_order: int = Field(default=0, ge=0, le=10000)
 
 
 class OfflineTrip(BaseModel):
@@ -2535,6 +2567,85 @@ def agent_topup_card(payload: ScopedTopUpRequest, agent_id: str = Agent) -> dict
         "balance": _cents_to_money(updated["balance_cents"]),
         "remaining_quota": _cents_to_money(new_quota),
     }
+
+
+TRANSIT_LIVE_TTL_SECONDS = 90
+
+
+@app.post("/api/transit/location", dependencies=[Operator])
+def publish_transit_location(payload: TransitPosition) -> dict[str, object]:
+    bus_id = payload.bus_id.strip().upper()
+    now = int(datetime.now(timezone.utc).timestamp())
+    with _connect() as db:
+        vehicle = db.execute("SELECT plate_number FROM vehicles WHERE plate_number = ?", (bus_id,)).fetchone()
+        if vehicle is None:
+            raise HTTPException(status_code=404, detail="Select a registered bus first")
+        db.execute("DELETE FROM transit_live_positions WHERE updated_at < ?", (now - TRANSIT_LIVE_TTL_SECONDS,))
+        db.execute(
+            "INSERT INTO transit_live_positions (bus_id, lat, lng, updated_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(bus_id) DO UPDATE SET lat = excluded.lat, lng = excluded.lng, updated_at = excluded.updated_at",
+            (bus_id, payload.lat, payload.lng, now),
+        )
+        db.commit()
+    return {"updated_at": now}
+
+
+@app.post("/api/transit/location/stop", dependencies=[Operator])
+def stop_transit_location(payload: TransitBus) -> dict[str, bool]:
+    with _connect() as db:
+        db.execute("DELETE FROM transit_live_positions WHERE bus_id = ?", (payload.bus_id.strip().upper(),))
+        db.commit()
+    return {"stopped": True}
+
+
+@app.get("/api/transit/map")
+def transit_map() -> dict[str, object]:
+    cutoff = int(datetime.now(timezone.utc).timestamp()) - TRANSIT_LIVE_TTL_SECONDS
+    with _connect() as db:
+        if db.execute("SELECT 1 FROM transit_live_positions WHERE updated_at < ? LIMIT 1", (cutoff,)).fetchone():
+            db.execute("DELETE FROM transit_live_positions WHERE updated_at < ?", (cutoff,))
+        buses = db.execute(
+            "SELECT p.bus_id, p.lat, p.lng, p.updated_at, v.route_name FROM transit_live_positions p "
+            "JOIN vehicles v ON v.plate_number = p.bus_id WHERE p.updated_at >= ? ORDER BY v.route_name, p.bus_id",
+            (cutoff,),
+        ).fetchall()
+        stops = db.execute(
+            "SELECT id, route_name, name, lat, lng, stop_order FROM transit_route_stops "
+            "ORDER BY route_name, stop_order, name"
+        ).fetchall()
+        routes = db.execute("SELECT DISTINCT route_name FROM vehicles ORDER BY route_name").fetchall()
+        db.commit()
+    return {
+        "buses": [dict(row) for row in buses],
+        "stops": [dict(row) for row in stops],
+        "routes": [row["route_name"] for row in routes],
+        "live_ttl_seconds": TRANSIT_LIVE_TTL_SECONDS,
+    }
+
+
+@app.post("/api/admin/transit/stops", dependencies=[Operator], status_code=201)
+def add_transit_stop(payload: TransitStop) -> dict[str, object]:
+    route, name = payload.route_name.strip(), payload.name.strip()
+    if not route or not name:
+        raise HTTPException(status_code=422, detail="Route and stop name are required")
+    stop_id = str(uuid.uuid4())
+    with _connect() as db:
+        if not db.execute("SELECT 1 FROM vehicles WHERE route_name = ?", (route,)).fetchone():
+            raise HTTPException(status_code=404, detail="Route not found on a registered vehicle")
+        db.execute(
+            "INSERT INTO transit_route_stops (id, route_name, name, lat, lng, stop_order) VALUES (?, ?, ?, ?, ?, ?)",
+            (stop_id, route, name, payload.lat, payload.lng, payload.stop_order),
+        )
+        db.commit()
+    return {"id": stop_id}
+
+
+@app.delete("/api/admin/transit/stops/{stop_id}", dependencies=[Operator])
+def delete_transit_stop(stop_id: str) -> dict[str, bool]:
+    with _connect() as db:
+        db.execute("DELETE FROM transit_route_stops WHERE id = ?", (stop_id,))
+        db.commit()
+    return {"deleted": True}
 
 
 @app.get("/api/vehicles", dependencies=[Operator])
