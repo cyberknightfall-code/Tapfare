@@ -9,7 +9,7 @@
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="stylesheet" href="/static/styles.css?v=48">
   <link rel="stylesheet" href="/static/wallet-design.css?v=49">
-  <link rel="stylesheet" href="/static/transit-map.css?v=1">
+  <link rel="stylesheet" href="/static/transit-map.css?v=2">
 </head>
 <body>
   <header class="topbar">
@@ -211,14 +211,20 @@
               <div><p class="eyebrow">LIVE TRANSIT</p><h2 id="transit-map-title">Bus map</h2><p class="muted">See active buses and registered stops.</p></div>
               <label>Route<select id="transit-route-filter"><option value="">All routes</option></select></label>
             </div>
-            <div id="transit-map-canvas" class="transit-map-canvas" aria-label="Map of live buses and stops"></div>
+            <div class="transit-location-controls">
+              <button id="transit-my-location" class="button secondary" type="button">Show my location</button>
+              <button id="transit-fit-locations" class="button secondary" type="button" hidden>Show buses &amp; me</button>
+              <button id="transit-stop-location" class="button secondary" type="button" hidden>Stop my location</button>
+            </div>
+            <p id="transit-location-status" class="transit-map-status" role="status">Choose Show my location to display your position on the map.</p>
+            <div id="transit-map-canvas" class="transit-map-canvas" aria-label="Map of your location, live buses and stops"></div>
             <p id="transit-map-status" class="transit-map-status" role="status">Loading bus locations…</p>
             <div id="transit-bus-list" class="transit-bus-list" aria-label="Live buses"></div>
             <details class="transit-stop-manager">
               <summary>Route stops</summary>
               <div id="transit-rider-stops" class="transit-stop-list"></div>
             </details>
-            <p class="transit-map-note">Map tiles are provided by OpenStreetMap. For lost belongings, note the bus number and contact support.</p>
+            <p class="transit-map-note">Your GPS position stays in this browser. OpenStreetMap receives the map areas you view, including when you center on yourself. For lost belongings, note the bus number and contact support.</p>
           </section>
 
           <section class="rider-view" data-rider-view="profile" hidden>
@@ -503,6 +509,6 @@
     <small>TAP Fare · DESFire taps require the companion NFC reader.</small>
   </footer>
   <script src="/static/app.js?v=48"></script>
-  <script src="/static/transit-map.js?v=1"></script>
+  <script src="/static/transit-map.js?v=2"></script>
 </body>
 </html>

@@ -8,6 +8,8 @@
 .transit-map-heading h2 { margin: 4px 0; }
 .transit-map-heading p { margin-bottom: 0; }
 .transit-map-heading label { min-width: 160px; }
+.transit-location-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.transit-location-controls .button { min-height: 40px; }
 .transit-map-canvas {
   position: relative;
   isolation: isolate;

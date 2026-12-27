@@ -45,6 +45,110 @@
   const busSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="3" width="16" height="15" rx="3"/><path d="M4 11h16M8 18v2M16 18v2"/><circle cx="8.5" cy="14.5" r="1"/><circle cx="15.5" cy="14.5" r="1"/></svg>';
   const filter = element("transit-route-filter");
   const status = element("transit-map-status");
+  const myLocationButton = element("transit-my-location");
+  const fitLocationsButton = element("transit-fit-locations");
+  const stopLocationButton = element("transit-stop-location");
+  const locationStatus = element("transit-location-status");
+  let locationWatch = null, locationGeneration = 0, myPosition = null;
+  let myMarker = null, accuracyCircle = null, fitOnLocation = false, fitWhenBusesArrive = false;
+
+  function updateMyMarker() {
+    if (!map || !myPosition) return;
+    const point = [myPosition.lat, myPosition.lng];
+    if (!myMarker) {
+      myMarker = L.circleMarker(point, {
+        radius: 9, color: "#ffffff", weight: 3, fillColor: "#1684ed", fillOpacity: 1
+      }).addTo(map);
+      myMarker.bindPopup(popup("Your location", "Shown only on this device."));
+      accuracyCircle = L.circle(point, {
+        radius: myPosition.accuracy, color: "#1684ed", weight: 1, fillColor: "#1684ed", fillOpacity: 0.12,
+        interactive: false
+      }).addTo(map);
+      myMarker.bringToFront();
+    } else {
+      myMarker.setLatLng(point);
+      accuracyCircle.setLatLng(point).setRadius(myPosition.accuracy);
+    }
+    if (fitOnLocation) {
+      fitOnLocation = false;
+      fitLocations();
+    }
+  }
+  function fitLocations() {
+    if (!map || !myPosition) return;
+    const buses = freshBuses();
+    const points = [[myPosition.lat, myPosition.lng], ...buses.map((bus) => [bus.lat, bus.lng])];
+    fitWhenBusesArrive = buses.length === 0;
+    if (points.length === 1) map.setView(points[0], 15);
+    else map.fitBounds(points, { padding: [36, 36], maxZoom: 15 });
+    fitted = true;
+  }
+  function stopMyLocation(message = "Location display stopped.", recenter = true) {
+    locationGeneration++;
+    if (locationWatch !== null && navigator.geolocation) navigator.geolocation.clearWatch(locationWatch);
+    locationWatch = null;
+    myPosition = null;
+    fitOnLocation = false;
+    fitWhenBusesArrive = false;
+    if (myMarker) myMarker.remove();
+    if (accuracyCircle) accuracyCircle.remove();
+    myMarker = null;
+    accuracyCircle = null;
+    myLocationButton.textContent = "Show my location";
+    fitLocationsButton.hidden = true;
+    stopLocationButton.hidden = true;
+    locationStatus.textContent = message;
+    if (recenter && map) {
+      const points = [...freshBuses(), ...latest.stops.filter((stop) => !filter.value || stop.route_name === filter.value)]
+        .map((item) => [item.lat, item.lng]);
+      if (points.length) map.fitBounds(points, { padding: [32, 32], maxZoom: 15 });
+      else map.setView([7.4, 125.85], 9);
+    }
+  }
+  myLocationButton.addEventListener("click", () => {
+    if (myPosition) {
+      if (map) map.setView([myPosition.lat, myPosition.lng], Math.max(map.getZoom(), 15));
+      else fitOnLocation = true;
+      return;
+    }
+    if (locationWatch !== null) return;
+    if (!window.isSecureContext || !navigator.geolocation) {
+      locationStatus.textContent = "Location requires a supported browser on HTTPS or localhost.";
+      return;
+    }
+    const version = ++locationGeneration;
+    locationStatus.textContent = "Waiting for location permission and GPS…";
+    stopLocationButton.hidden = false;
+    locationWatch = navigator.geolocation.watchPosition((position) => {
+      if (version !== locationGeneration || !visible) return;
+      const first = !myPosition;
+      myPosition = {
+        lat: position.coords.latitude, lng: position.coords.longitude, accuracy: position.coords.accuracy
+      };
+      if (first) {
+        fitOnLocation = true;
+        myLocationButton.textContent = "Center on me";
+        fitLocationsButton.hidden = false;
+        locationStatus.textContent = "Your position is the blue dot. The shaded area shows GPS accuracy.";
+      }
+      updateMyMarker();
+    }, (error) => {
+      if (version !== locationGeneration) return;
+      if (error.code === 1) stopMyLocation("Location permission was denied. You can still see buses on the map.", false);
+      else {
+        myPosition = null;
+        if (myMarker) myMarker.remove();
+        if (accuracyCircle) accuracyCircle.remove();
+        myMarker = null;
+        accuracyCircle = null;
+        myLocationButton.textContent = "Waiting for GPS";
+        fitLocationsButton.hidden = true;
+        locationStatus.textContent = "GPS is temporarily unavailable. Waiting for an updated position.";
+      }
+    }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 });
+  });
+  fitLocationsButton.addEventListener("click", fitLocations);
+  stopLocationButton.addEventListener("click", () => stopMyLocation());
 
   function updateRouteOptions(select, routes, placeholder) {
     const signature = JSON.stringify(routes);
@@ -116,9 +220,13 @@
         stopSignature = signature;
       }
       const points = [...buses, ...stops].map((item) => [item.lat, item.lng]);
+      if (myPosition && fitWhenBusesArrive && buses.length) fitLocations();
       if (!fitted && points.length) {
-        map.fitBounds(points, { padding: [32, 32], maxZoom: 15 });
-        fitted = true;
+        if (myPosition) fitLocations();
+        else {
+          map.fitBounds(points, { padding: [32, 32], maxZoom: 15 });
+          fitted = true;
+        }
       }
     }
     const signature = JSON.stringify(buses.map((bus) => [bus.bus_id, bus.route_name]));
@@ -182,6 +290,7 @@
     const version = ++generation;
     if (!show) {
       clearInterval(pollTimer);
+      stopMyLocation("Choose Show my location to display your position on the map.", false);
       for (const record of busMarkers.values()) if (record.animation) cancelAnimationFrame(record.animation);
       busMarkers.clear();
       if (map) map.remove();
@@ -200,6 +309,7 @@
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · <a href="https://www.openstreetmap.org/fixthemap">Report a map issue</a>'
       }).addTo(map);
       stopLayer = L.layerGroup().addTo(map);
+      updateMyMarker();
       renderMap();
     }).catch(() => { if (visible && version === generation) status.textContent = "Map unavailable. Bus and stop lists remain available."; });
   }
