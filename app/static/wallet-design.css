@@ -312,3 +312,144 @@ body.agent-mode .agent-activity-details span,
 body.agent-mode .agent-activity-details time { font-size: 12px; line-height: 1.5; }
 body.staff-mode .admin-metric strong { font-size: 24px; letter-spacing: -.045em; }
 body.agent-mode .agent-activity-item { padding-block: 15px; }
+
+/* Charcoal theme for the wallet, workspaces and policy pages. */
+@media screen {
+  :root {
+    color-scheme: dark;
+    --forest: #dcece3;
+    --green: #52dba3;
+    --green-bright: #72e6b3;
+    --lime: #c2ee96;
+    --mint: #263d33;
+    --canvas: #171c1e;
+    --surface: #20272a;
+    --ink: #edf4ef;
+    --muted: #aebfb6;
+    --line: #35413e;
+    --shadow-sm: 0 4px 14px rgba(0, 0, 0, .15);
+    --shadow-md: 0 13px 36px rgba(0, 0, 0, .22);
+    --shadow-lg: 0 22px 54px rgba(0, 0, 0, .3);
+    background: var(--canvas);
+    color: var(--ink);
+  }
+  body, body.rider-mode, body.staff-mode, body.agent-mode, body.legal-mode {
+    background: radial-gradient(ellipse at 90% 0%, #202b27 0, transparent 38%), var(--canvas);
+    color: var(--ink);
+  }
+  body.rider-mode {
+    --wallet-ink: #edf4ef;
+    --wallet-muted: #aebfb6;
+    --wallet-line: #35413e;
+    --wallet-surface: #20272a;
+    --wallet-wash: #171c1e;
+    --wallet-green: #52dba3;
+    --wallet-deep: #dcece3;
+    --wallet-lime: #c2ee96;
+    --wallet-shadow: 0 12px 32px rgba(0, 0, 0, .18);
+  }
+  h1, h2, h3, h4, label, .rider-field > label { color: var(--ink); }
+  a, .rider-text-link, .eyebrow { color: var(--green); }
+  .muted, footer, footer p { color: var(--muted); }
+  .topbar { background: rgba(29, 36, 38, .96); border-color: var(--line); }
+  .topbar nav a, .network, .footer-links a, .footer-link-button { color: var(--muted); }
+  .network { background: #23372e; border-color: #365544; }
+  .network.offline { background: #3d2927; border-color: #71423c; color: #ffbdb4; }
+  .panel, .form-card, .table-wrap, .pass-card, .batch-card, .driver-status, .driver-sheet,
+  .rider-card, .rider-profile-card, .rider-profile-stats > div, .rider-sample-card,
+  .rider-notifications-panel, .claim-card-disclosure, .claim-form, .rider-verify-panel,
+  .receipt-slip, .card-secret, .claim-code, .cookie-consent-banner, .consent-dialog {
+    background: var(--surface);
+    border-color: var(--line);
+    color: var(--ink);
+  }
+  input, select, textarea { background: #192023; border-color: #3b4944; color: var(--ink); box-shadow: none; }
+  input::placeholder, textarea::placeholder { color: #91a299; }
+  input:focus, select:focus, textarea:focus { background: #1c2525; border-color: var(--green); box-shadow: 0 0 0 3px rgba(82, 219, 163, .16); }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible,
+  textarea:focus-visible, summary:focus-visible { outline: 3px solid var(--green); outline-offset: 3px; box-shadow: none; }
+  .button { background: #52dba3; border-color: #52dba3; color: #14291e; box-shadow: none; }
+  .button:hover { background: #78e8b8; border-color: #78e8b8; color: #14291e; }
+  .button.secondary { background: #293730; border-color: #3b5145; color: #a6ebc7; }
+  .button.secondary:hover { background: #33473c; border-color: #55745f; }
+  .button.light { background: #c2ee96; color: #203519; border-color: #c2ee96; }
+  .danger-button, .driver-end-trip { background: #a83d34; border-color: #a83d34; color: #fff; }
+  .danger-button:hover, .driver-end-trip:hover { background: #90332c; border-color: #90332c; color: #fff; }
+  .notice, .notice.success, .pricing-estimate { background: #23382e; border-color: #3b5947; color: #bde8cb; }
+  .notice.error, .account-delete-disclosure { background: #392927; border-color: #65413b; color: #ffc4bb; }
+  .account-delete-disclosure > summary { color: #ffb8ae; }
+  .pill, .date-badge { background: #293c32; color: #a6e7bc; }
+  th, .recent-trips-card th, .admin-secondary-data th { background: #27302e; color: var(--muted); }
+  td { color: var(--ink); }
+  th, td, .activity-list li, .notification-item + .notification-item, .agent-activity-item,
+  .rider-card-info li, .claim-form { border-color: var(--line); }
+  .rider-auth-card, .auth-panels .form-card { background: transparent; }
+  .auth-tabs, .rider-card .card-state, .rider-forgot-panel, .driver-chip { background: #192023; border-color: var(--line); }
+  .auth-tabs { border-color: var(--line); }
+  .auth-tabs button { color: var(--muted); }
+  .auth-tabs button[aria-selected="true"] { background: #304139; color: #a9edc6; }
+  .auth-divider, .rider-auth-footer, .rider-password-toggle, .claim-hint { color: var(--muted); }
+  .auth-divider:before, .auth-divider:after { background: var(--line); }
+  .rider-password-toggle:hover, .account-sign-out { background: #293a31; color: var(--green); border-color: var(--line); }
+  .rider-wallet-header, #rider-account, .wallet-shell, .rider-wallet-sheet { background: transparent; }
+  body.rider-mode main:has(> #public-hero:not([hidden])) .wallet-shell { background: var(--surface); }
+  body.rider-mode .wallet-hero, body.rider-mode .wallet-overview {
+    background: linear-gradient(120deg, #103d30 0%, #116349 62%, #17805b 100%);
+    border-color: #34765a;
+    box-shadow: 0 16px 34px rgba(0, 0, 0, .22);
+  }
+  body.rider-mode .rider-icon-button, body.rider-mode .rider-bottom-nav,
+  .rider-activity-panel, body.rider-mode .fare-policy-card,
+  body.rider-mode .rider-view:not([data-rider-view="home"]) {
+    background: var(--wallet-surface);
+    border-color: var(--wallet-line);
+    color: var(--wallet-ink);
+  }
+  body.rider-mode .rider-icon-button:hover, body.rider-mode .wallet-shortcuts a:hover,
+  body.rider-mode .wallet-shortcuts a.is-active, body.rider-mode .rider-bottom-nav [data-rider-tab][aria-current="page"] {
+    background: #294236;
+    border-color: #3d604b;
+    color: #91e9b6;
+  }
+  .shortcut-icon, .summary-plus, .rider-profile-avatar, .account-brand .rider-brand-icon,
+  .metric-icon, .metric-icon.blue, .metric-icon.violet { background: #294236; color: #82e9b2; }
+  body.rider-mode .wallet-nav-brand { color: var(--ink); }
+  .wallet-nav-mark { color: #14291e; }
+  body.rider-mode .rider-bottom-nav a:hover { background: #294236; color: #91e9b6; }
+  .wallet-nav-label, .rider-section-heading .eyebrow, .rider-card-info h4, .card-label,
+  .card-balance span, .rider-card-info li > span, .rider-profile-identity small,
+  .rider-profile-stats span, .activity-copy small, .activity-meta small, .notification-item small,
+  .notification-item time, .rider-empty-cta small, .claim-card-disclosure > summary small,
+  .staff-workspace-topbar > div > span, .admin-metric > div > span, .admin-metric > small,
+  .dashboard-card-heading p, .agent-location, .agent-activity-details span, .agent-activity-details time { color: var(--muted); }
+  .activity-copy b, .activity-meta b.debit, .notification-item b, .rider-card-title h3,
+  .rider-card-info li > b, .rider-profile-identity b, .claim-card-disclosure > summary b,
+  .rider-empty-cta b, .staff-workspace-topbar b, .agent-store, .agent-activity-details strong,
+  .driver-status-main b, .driver-tap-copy b, .route-performance-name strong { color: var(--ink); }
+  .card-balance strong, .activity-meta b.credit, .rider-profile-stats strong, .agent-activity-amount,
+  .admin-metric strong, .route-performance-total, .agent-quota-lg { color: var(--green); }
+  body.rider-mode .rider-empty-cta, body.rider-mode .fare-policy-card, .rider-empty-cta,
+  .rider-profile-stats > div, .claim-card-disclosure, .rider-sample-card { background: #242e2a; border-color: var(--line); }
+  .fare-policy-card .eyebrow { color: #a3d9b5; }
+  .activity-icon.credit { background: #294236; color: #83e5ad; }
+  .activity-icon.debit { background: #402c29; color: #ffb2a5; }
+  .consent-dialog-description, .cookie-consent-banner p { color: var(--muted); }
+  .consent-close { background: #293730; color: var(--ink); border-color: var(--line); }
+  .consent-close:hover { background: #33473c; }
+  .consent-dialog .consent-check { background: #192023; color: var(--ink); border-color: var(--line); }
+  .consent-dialog .consent-check:has(input:checked) { background: #294236; border-color: #579a70; }
+  .consent-dialog .consent-check a, .legal-content a { color: var(--green); }
+  .legal-content p, .legal-content li, .legal-content strong { color: var(--ink); }
+  body.staff-mode .staff-workspace-topbar, body.staff-mode .dashboard-card, body.staff-mode .admin-metric,
+  body.agent-mode .form-card, body.agent-mode .dashboard-card { background: var(--surface); border-color: var(--line); }
+  body.staff-mode .staff-sidebar { background: linear-gradient(155deg, #1b3027, #21392d); border-color: #354b3d; }
+  .driver-app, .driver-viewport { background: #1d2923; border-color: var(--line); }
+  .driver-reader-panel, .driver-reader-icon { color: var(--green); }
+  .driver-reader-panel small, .driver-note, .driver-tap-copy small { color: var(--muted); }
+  .driver-tap { background: #27322c; border-color: var(--line); }
+  .driver-tap.tap-on { background: #263d30; border-color: #3a6349; }
+  .driver-tap.tap-off { background: #263542; border-color: #40596d; }
+  .driver-tap.tap-invalid { background: #402b28; border-color: #69443d; }
+  .agent-card-target { background: #293d32; border-color: var(--line); color: var(--green); }
+  .google-auth-panel { background: var(--surface); border-color: var(--line); }
+}
